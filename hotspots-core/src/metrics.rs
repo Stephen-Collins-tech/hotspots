@@ -85,6 +85,8 @@ pub fn extract_metrics(function: &FunctionNode, cfg: &Cfg) -> RawMetrics {
         }
         FunctionBody::CSharp { .. } => extract_csharp_metrics(function, cfg),
         FunctionBody::C { .. } => extract_c_metrics(function, cfg),
+        FunctionBody::Php { .. } => extract_php_metrics(function, cfg),
+        FunctionBody::Cpp { .. } => extract_cpp_metrics(function, cfg),
     }
 }
 
@@ -397,9 +399,27 @@ fn ts_find_function_by_start<'a>(
 }
 
 /// Calculate maximum nesting depth for the given control-structure node kinds.
+///
+/// An `else if` continues the same chain rather than nesting a level deeper. Depending on the
+/// grammar, the chained `if_statement` either sits inside an `else_clause` (C, C++, PHP) or is
+/// itself the `alternative` field of the parent `if_statement` (Go, Java, C#).
 fn ts_nesting_depth(body_node: &tree_sitter::Node, nesting_kinds: &[&str]) -> usize {
+    fn continues_if_chain(node: &tree_sitter::Node) -> bool {
+        if node.kind() != "if_statement" {
+            return false;
+        }
+        let Some(parent) = node.parent() else {
+            return false;
+        };
+        match parent.kind() {
+            "else_clause" => true,
+            "if_statement" => parent.child_by_field_name("alternative") == Some(*node),
+            _ => false,
+        }
+    }
+
     fn recurse(node: tree_sitter::Node, kinds: &[&str], current: usize, max: &mut usize) {
-        let next = if kinds.contains(&node.kind()) {
+        let next = if kinds.contains(&node.kind()) && !continues_if_chain(&node) {
             let d = current + 1;
             if d > *max {
                 *max = d;
@@ -438,7 +458,7 @@ fn ts_non_structured_exits(body_node: &tree_sitter::Node, exit_kinds: &[&str]) -
 /// find the first matching body child, and call `f(func_node, body_node)`.
 /// Returns `None` if the function or body cannot be found.
 fn ts_with_function_body<R>(
-    source: &str,
+    source: &std::sync::Arc<str>,
     language: tree_sitter::Language,
     start_byte: usize,
     func_kinds: &[&str],
@@ -446,27 +466,25 @@ fn ts_with_function_body<R>(
     f: impl FnOnce(tree_sitter::Node, tree_sitter::Node) -> R,
 ) -> Option<R> {
     use std::cell::RefCell;
-    use std::hash::{Hash, Hasher};
+    use std::sync::Arc;
 
-    // All functions in a file share `source`, so cache the most recent parse per thread
-    // rather than re-parsing the whole file for every function.
+    // All functions in a file share one `Arc<str>` of the source, so cache the most recent parse per
+    // thread keyed by that Arc's identity instead of re-parsing (or re-hashing a multi-megabyte file)
+    // for every function. The cache keeps its own clone, which pins the allocation: the address can't
+    // be reused by a different source while cached, so a pointer match always means the same bytes.
     thread_local! {
-        static TREE_CACHE: RefCell<Option<(u64, tree_sitter::Language, tree_sitter::Tree)>> =
+        static TREE_CACHE: RefCell<Option<(Arc<str>, tree_sitter::Language, tree_sitter::Tree)>> =
             const { RefCell::new(None) };
     }
 
-    let mut hasher = std::collections::hash_map::DefaultHasher::new();
-    source.hash(&mut hasher);
-    let hash = hasher.finish();
-
     TREE_CACHE.with(|cache| {
         let mut c = cache.borrow_mut();
-        let hit = matches!(&*c, Some((h, l, _)) if *h == hash && *l == language);
+        let hit = matches!(&*c, Some((s, l, _)) if Arc::ptr_eq(s, source) && *l == language);
         if !hit {
             let mut parser = tree_sitter::Parser::new();
             parser.set_language(&language).ok()?;
-            let tree = parser.parse(source, None)?;
-            *c = Some((hash, language.clone(), tree));
+            let tree = parser.parse(&**source, None)?;
+            *c = Some((Arc::clone(source), language.clone(), tree));
         }
         let root = c.as_ref()?.2.root_node();
         let func_node = ts_find_function_by_start(root, start_byte, func_kinds)?;
@@ -989,6 +1007,151 @@ fn extract_csharp_metrics(function: &FunctionNode, cfg: &Cfg) -> RawMetrics {
 }
 
 // ============================================================================
+// PHP Metrics Implementation
+// ============================================================================
+
+/// PHP node kinds that define a nested function. Their bodies are separate
+/// analysis units (discovered by the parser), so metric walks do not descend
+/// into them.
+const PHP_FUNCTION_KINDS: &[&str] = &[
+    "function_definition",
+    "method_declaration",
+    "anonymous_function",
+    "arrow_function",
+];
+
+/// Visit every node under `root` (including `root`) without recursion,
+/// skipping the bodies of nested functions and closures. `f` receives each
+/// node together with its nesting depth, where only kinds in `nesting_kinds`
+/// add a level.
+fn php_walk<'a>(
+    root: tree_sitter::Node<'a>,
+    nesting_kinds: &[&str],
+    mut f: impl FnMut(tree_sitter::Node<'a>, usize),
+) {
+    let mut stack = vec![(root, 0usize)];
+    while let Some((node, depth)) = stack.pop() {
+        // `else if` continues the chain rather than nesting a level deeper
+        let continues_chain = node.kind() == "if_statement"
+            && node.parent().is_some_and(|p| p.kind() == "else_clause");
+        let depth = if nesting_kinds.contains(&node.kind()) && !continues_chain {
+            depth + 1
+        } else {
+            depth
+        };
+        f(node, depth);
+        let mut cursor = node.walk();
+        for child in node.children(&mut cursor) {
+            if !PHP_FUNCTION_KINDS.contains(&child.kind()) {
+                stack.push((child, depth));
+            }
+        }
+    }
+}
+
+fn extract_php_metrics(function: &FunctionNode, cfg: &Cfg) -> RawMetrics {
+    use crate::language::tree_sitter_utils::{find_function_by_start, with_cached_php_tree};
+
+    let (_body_node_id, source) = function.body.as_php();
+    // Not `ts_with_function_body`: an arrow function's body is an expression,
+    // not a block child of a fixed kind.
+    with_cached_php_tree(source, |root| {
+        let func_node = find_function_by_start(root, function.span.start, PHP_FUNCTION_KINDS)?;
+        let (callee_names, extras, nd, ns) = php_walk_metrics(&func_node, source)?;
+        Some(RawMetrics {
+            cc: calculate_cc_from_cfg(cfg) + extras,
+            nd,
+            fo: callee_names.len(),
+            ns,
+            loc: calculate_loc_from_node(&func_node),
+            callee_names,
+            missing_docstring: false,
+        })
+    })
+    .unwrap_or(RawMetrics {
+        cc: 1,
+        nd: 0,
+        fo: 0,
+        ns: 0,
+        loc: 0,
+        callee_names: vec![],
+        missing_docstring: false,
+    })
+}
+
+/// One pass over a PHP function body collecting callees, extra CC
+/// contributors (short-circuit/null-coalescing operators, ternaries, `match`
+/// arms), max nesting depth, and non-structured exits.
+fn php_walk_metrics(
+    func_node: &tree_sitter::Node,
+    source: &str,
+) -> Option<(Vec<String>, usize, usize, usize)> {
+    use std::collections::BTreeSet;
+
+    let body = func_node.child_by_field_name("body")?;
+
+    let mut callees = BTreeSet::new();
+    let mut extras = 0usize;
+    let mut max_depth = 0usize;
+    let mut exits = 0usize;
+
+    php_walk(
+        body,
+        &[
+            "if_statement",
+            "while_statement",
+            "do_statement",
+            "for_statement",
+            "foreach_statement",
+            "switch_statement",
+            "match_expression",
+            "try_statement",
+        ],
+        |node, depth| {
+            max_depth = max_depth.max(depth);
+            match node.kind() {
+                "function_call_expression"
+                | "member_call_expression"
+                | "nullsafe_member_call_expression"
+                | "scoped_call_expression"
+                | "object_creation_expression" => {
+                    // Callee text is everything before the argument list
+                    let mut cursor = node.walk();
+                    let end = node
+                        .children(&mut cursor)
+                        .find(|c| c.kind() == "arguments")
+                        .map_or(node.end_byte(), |a| a.start_byte());
+                    let text = source[node.start_byte()..end].trim();
+                    if !text.is_empty() {
+                        callees.insert(text.to_string());
+                    }
+                }
+                "binary_expression" => {
+                    if let Some(op) = node.child_by_field_name("operator") {
+                        if matches!(op.kind(), "&&" | "||" | "and" | "or" | "??") {
+                            extras += 1;
+                        }
+                    }
+                }
+                "augmented_assignment_expression" => {
+                    if let Some(op) = node.child_by_field_name("operator") {
+                        if op.kind() == "??=" {
+                            extras += 1;
+                        }
+                    }
+                }
+                "conditional_expression" | "match_conditional_expression" => extras += 1,
+                "return_statement" | "break_statement" | "continue_statement"
+                | "goto_statement" | "throw_expression" | "exit_statement" => exits += 1,
+                _ => {}
+            }
+        },
+    );
+
+    Some((callees.into_iter().collect(), extras, max_depth, exits))
+}
+
+// ============================================================================
 // C Metrics Implementation
 // ============================================================================
 
@@ -1098,6 +1261,61 @@ fn c_count_cc_extras(body_node: &tree_sitter::Node) -> usize {
     let mut count = 0;
     count_extras(*body_node, &mut count);
     count
+}
+
+fn extract_cpp_metrics(function: &FunctionNode, cfg: &Cfg) -> RawMetrics {
+    let (_body_node_id, source) = function.body.as_cpp();
+    ts_with_function_body(
+        source,
+        tree_sitter_cpp::LANGUAGE.into(),
+        function.span.start,
+        &["function_definition"],
+        &["compound_statement"],
+        |func_node, body_node| {
+            // Call and short-circuit handling is the same as C; lambdas are folded in
+            // because these walks cover the whole body subtree.
+            let callee_names = c_extract_callees(&body_node, source);
+            RawMetrics {
+                cc: calculate_cc_from_cfg(cfg) + c_count_cc_extras(&body_node),
+                nd: ts_nesting_depth(
+                    &body_node,
+                    &[
+                        "if_statement",
+                        "while_statement",
+                        "do_statement",
+                        "for_statement",
+                        "for_range_loop",
+                        "switch_statement",
+                        "try_statement",
+                    ],
+                ),
+                fo: callee_names.len(),
+                ns: ts_non_structured_exits(
+                    &body_node,
+                    &[
+                        "return_statement",
+                        "break_statement",
+                        "continue_statement",
+                        "goto_statement",
+                        "throw_statement",
+                        "co_return_statement",
+                    ],
+                ),
+                loc: calculate_loc_from_node(&func_node),
+                callee_names,
+                missing_docstring: false,
+            }
+        },
+    )
+    .unwrap_or(RawMetrics {
+        cc: 1,
+        nd: 0,
+        fo: 0,
+        ns: 0,
+        loc: 0,
+        callee_names: vec![],
+        missing_docstring: false,
+    })
 }
 
 /// Extract callee names from a C# function body.
@@ -1517,8 +1735,9 @@ fn rust_count_cc_extras(block: &syn::Block) -> usize {
 mod tests {
     use super::*;
     use crate::language::{
-        CfgBuilder, ECMAScriptCfgBuilder, ECMAScriptParser, GoCfgBuilder, GoParser, JavaCfgBuilder,
-        JavaParser, LanguageParser, PythonCfgBuilder, PythonParser, RustCfgBuilder,
+        CCfgBuilder, CParser, CfgBuilder, ECMAScriptCfgBuilder, ECMAScriptParser, GoCfgBuilder,
+        GoParser, JavaCfgBuilder, JavaParser, LanguageParser, PythonCfgBuilder, PythonParser,
+        RustCfgBuilder,
     };
 
     /// Helper: parse Go source, discover functions, return (FunctionNode, Cfg) for the first.
@@ -1540,6 +1759,17 @@ mod tests {
         assert!(!functions.is_empty(), "expected at least one Java function");
         let func = functions.into_iter().next().unwrap();
         let cfg = JavaCfgBuilder.build(&func);
+        (func, cfg)
+    }
+
+    /// Helper: parse C source, discover functions, return (FunctionNode, Cfg) for the first.
+    fn c_function_and_cfg(source: &str) -> (crate::ast::FunctionNode, crate::cfg::Cfg) {
+        let parser = CParser::new().unwrap();
+        let module = parser.parse(source, "test.c").unwrap();
+        let functions = module.discover_functions(0, source);
+        assert!(!functions.is_empty(), "expected at least one C function");
+        let func = functions.into_iter().next().unwrap();
+        let cfg = CCfgBuilder.build(&func);
         (func, cfg)
     }
 
@@ -1706,7 +1936,7 @@ func withDefer() {
             span: SourceSpan::new(0, 0, 1, 1, 0),
             body: FunctionBody::Go {
                 body_node: 0,
-                source: String::new(),
+                source: "".into(),
             },
             suppression_reason: None,
         };
@@ -1812,7 +2042,7 @@ func withDefer() {
             span: SourceSpan::new(0, 0, 1, 1, 0),
             body: FunctionBody::Java {
                 body_node: 0,
-                source: String::new(),
+                source: "".into(),
             },
             suppression_reason: None,
         };
@@ -1910,7 +2140,7 @@ func withDefer() {
             span: SourceSpan::new(0, 0, 1, 1, 0),
             body: FunctionBody::Python {
                 body_node: 0,
-                source: String::new(),
+                source: "".into(),
             },
             suppression_reason: None,
         };
@@ -2147,5 +2377,115 @@ func withDefer() {
         // foo called 3 times, bar once — deduplicated to 2 unique callees
         assert_eq!(m.fo, 2, "deduplicated: foo+bar = 2");
         assert_eq!(m.callee_names, vec!["bar", "foo"], "sorted callee_names");
+    }
+
+    // ── else-if chain nesting depth ──────────────────────────────────────────
+
+    #[test]
+    fn test_extract_go_else_if_chain_does_not_nest() {
+        let source = r#"package main
+func classify(x int) string {
+    if x == 1 {
+        return "a"
+    } else if x == 2 {
+        return "b"
+    } else if x == 3 {
+        return "c"
+    } else if x == 4 {
+        return "d"
+    } else {
+        return "e"
+    }
+}
+"#;
+        let (func, cfg) = go_function_and_cfg(source);
+        let m = extract_metrics(&func, &cfg);
+        assert_eq!(m.nd, 1, "flat else-if chain → ND 1, got {}", m.nd);
+    }
+
+    #[test]
+    fn test_extract_java_else_if_chain_does_not_nest() {
+        let source = r#"class Foo {
+    String classify(int x) {
+        if (x == 1) {
+            return "a";
+        } else if (x == 2) {
+            return "b";
+        } else if (x == 3) {
+            return "c";
+        } else if (x == 4) {
+            return "d";
+        } else {
+            return "e";
+        }
+    }
+}
+"#;
+        let (func, cfg) = java_function_and_cfg(source);
+        let m = extract_metrics(&func, &cfg);
+        assert_eq!(m.nd, 1, "flat else-if chain → ND 1, got {}", m.nd);
+    }
+
+    #[test]
+    fn test_extract_c_else_if_chain_does_not_nest() {
+        let source = r#"const char *classify(int x) {
+    if (x == 1) {
+        return "a";
+    } else if (x == 2) {
+        return "b";
+    } else if (x == 3) {
+        return "c";
+    } else if (x == 4) {
+        return "d";
+    } else {
+        return "e";
+    }
+}
+"#;
+        let (func, cfg) = c_function_and_cfg(source);
+        let m = extract_metrics(&func, &cfg);
+        assert_eq!(m.nd, 1, "flat else-if chain → ND 1, got {}", m.nd);
+    }
+
+    #[test]
+    fn test_extract_c_three_truly_nested_ifs() {
+        let source = r#"int classify(int x) {
+    if (x > 0) {
+        if (x > 10) {
+            if (x > 100) {
+                return 3;
+            }
+        }
+    }
+    return 0;
+}
+"#;
+        let (func, cfg) = c_function_and_cfg(source);
+        let m = extract_metrics(&func, &cfg);
+        assert_eq!(m.nd, 3, "three truly nested ifs → ND 3, got {}", m.nd);
+    }
+
+    #[test]
+    fn test_extract_c_if_inside_else_if_branch_nests_one_deeper() {
+        let source = r#"const char *classify(int x) {
+    if (x == 1) {
+        return "a";
+    } else if (x == 2) {
+        if (x > 0) {
+            return "b";
+        }
+        return "c";
+    } else {
+        return "d";
+    }
+}
+"#;
+        let (func, cfg) = c_function_and_cfg(source);
+        let m = extract_metrics(&func, &cfg);
+        assert_eq!(
+            m.nd, 2,
+            "if nested inside an else-if branch body → ND 2, got {}",
+            m.nd
+        );
     }
 }

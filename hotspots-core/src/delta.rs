@@ -34,6 +34,10 @@ pub struct FunctionState {
     pub metrics: MetricsReport,
     pub lrs: f64,
     pub band: RiskBand,
+    /// Source line number, copied from the originating `FunctionSnapshot`.
+    /// Lets diff output disambiguate same-named (e.g. `<anonymous>`)
+    /// functions in one file and show `file:line` instead of a truncated path.
+    pub line: u32,
 }
 
 /// Numeric delta for a function
@@ -53,6 +57,85 @@ pub struct FunctionDelta {
 pub struct BandTransition {
     pub from: String,
     pub to: String,
+}
+
+/// Human-readable explanation of which raw metric moved the most for a
+/// delta — diff mode's natural question is "what changed," answerable
+/// directly from delta magnitudes. Unlike snapshot mode's `--explain`,
+/// this needs no repo-wide percentile computation.
+pub fn explain_delta(delta: &FunctionDelta) -> String {
+    let candidates: [(&str, i64); 4] = [
+        ("cyclomatic complexity", delta.cc),
+        ("nesting depth", delta.nd),
+        ("fan-out (calls made)", delta.fo),
+        ("statement count", delta.ns),
+    ];
+    let mut sorted = candidates;
+    sorted.sort_by_key(|(_, v)| -v.abs());
+
+    let (top_name, top_val) = sorted[0];
+    if top_val == 0 {
+        return "no individual metric moved; change driven by combined small shifts".to_string();
+    }
+
+    let fmt = |name: &str, val: i64| format!("{val:+} {name}");
+    let mut parts = vec![fmt(top_name, top_val)];
+    let (second_name, second_val) = sorted[1];
+    if second_val != 0 && second_val.unsigned_abs() >= top_val.unsigned_abs() / 2 {
+        parts.push(fmt(second_name, second_val));
+    }
+    format!("driven mainly by {}", parts.join(" and "))
+}
+
+#[cfg(test)]
+mod explain_delta_tests {
+    use super::*;
+
+    fn delta(cc: i64, nd: i64, fo: i64, ns: i64) -> FunctionDelta {
+        FunctionDelta {
+            cc,
+            nd,
+            fo,
+            ns,
+            lrs: 0.0,
+        }
+    }
+
+    #[test]
+    fn single_dominant_factor() {
+        let text = explain_delta(&delta(5, 0, 0, 1));
+        assert_eq!(text, "driven mainly by +5 cyclomatic complexity");
+    }
+
+    #[test]
+    fn two_comparable_factors_both_named() {
+        let text = explain_delta(&delta(4, 3, 0, 0));
+        assert_eq!(
+            text,
+            "driven mainly by +4 cyclomatic complexity and +3 nesting depth"
+        );
+    }
+
+    #[test]
+    fn minor_second_factor_is_not_named() {
+        let text = explain_delta(&delta(10, 1, 0, 0));
+        assert_eq!(text, "driven mainly by +10 cyclomatic complexity");
+    }
+
+    #[test]
+    fn all_zero_has_no_dominant_factor() {
+        let text = explain_delta(&delta(0, 0, 0, 0));
+        assert_eq!(
+            text,
+            "no individual metric moved; change driven by combined small shifts"
+        );
+    }
+
+    #[test]
+    fn negative_delta_shows_sign() {
+        let text = explain_delta(&delta(-6, 0, 0, 0));
+        assert_eq!(text, "driven mainly by -6 cyclomatic complexity");
+    }
 }
 
 /// Single function delta entry
@@ -127,12 +210,16 @@ impl Delta {
     /// and `baseline` is set to `true`.
     pub fn new(current: &Snapshot, parent: Option<&Snapshot>) -> Result<Self> {
         validate_snapshot_versions(current, parent)?;
-        // Get parent SHA (use parents[0] only for delta computation)
-        let parent_sha = current.commit.parents.first().cloned().unwrap_or_default();
-        if parent.is_none() {
+        let Some(parent_snap) = parent else {
+            // No parent snapshot at all: the only SHA available to report is
+            // current's own immediate git-parent (there's no real comparison).
+            let parent_sha = current.commit.parents.first().cloned().unwrap_or_default();
             return Ok(build_baseline_delta(current, parent_sha));
-        }
-        let parent_snap = parent.unwrap();
+        };
+        // The actual base of this comparison is `parent_snap`'s own commit, which may be
+        // many commits back from `current`'s immediate git-parent (e.g. a merge-base from
+        // days ago, not just HEAD~1) — report that SHA, not current's immediate parent.
+        let parent_sha = parent_snap.commit.sha.clone();
         let parent_funcs: HashMap<&str, &FunctionSnapshot> = parent_snap
             .functions
             .iter()
@@ -198,17 +285,6 @@ impl Delta {
         serde_json::to_string_pretty(&envelope).context("failed to serialize delta to JSON")
     }
 
-    /// Serialize delta entries as newline-delimited JSON (one entry per line).
-    pub fn to_jsonl(&self) -> Result<String> {
-        let mut lines = Vec::with_capacity(self.deltas.len());
-        for entry in &self.deltas {
-            lines.push(
-                serde_json::to_string(entry).context("failed to serialize delta entry to JSON")?,
-            );
-        }
-        Ok(lines.join("\n"))
-    }
-
     /// Deserialize delta from the envelope JSON produced by `to_json`.
     pub fn from_json(json: &str) -> Result<Self> {
         let envelope: DeltaEnvelope =
@@ -258,6 +334,7 @@ fn build_baseline_delta(current: &Snapshot, parent_sha: String) -> Delta {
                 metrics: func.metrics.clone(),
                 lrs: func.lrs,
                 band: func.band,
+                line: func.line,
             }),
             delta: None,
             band_transition: None,
@@ -316,11 +393,13 @@ fn compute_function_deltas(
                         metrics: parent.metrics.clone(),
                         lrs: parent.lrs,
                         band: parent.band,
+                        line: parent.line,
                     }),
                     after: Some(FunctionState {
                         metrics: current.metrics.clone(),
                         lrs: current.lrs,
                         band: current.band,
+                        line: current.line,
                     }),
                     delta,
                     band_transition,
@@ -336,6 +415,7 @@ fn compute_function_deltas(
                         metrics: parent.metrics.clone(),
                         lrs: parent.lrs,
                         band: parent.band,
+                        line: parent.line,
                     }),
                     after: None,
                     delta: Some(compute_delete_delta(parent)),
@@ -353,6 +433,7 @@ fn compute_function_deltas(
                         metrics: current.metrics.clone(),
                         lrs: current.lrs,
                         band: current.band,
+                        line: current.line,
                     }),
                     delta: None,
                     band_transition: None,
@@ -745,8 +826,6 @@ mod tests {
             lrs: 1.0,
             band: RiskBand::Low,
             suppression_reason: None,
-            patterns: vec![],
-            pattern_details: None,
             callees: vec![],
             explanation: None,
         };
@@ -833,8 +912,6 @@ mod tests {
             lrs,
             band: RiskBand::parse(band).unwrap_or(RiskBand::Low),
             suppression_reason: None,
-            patterns: vec![],
-            pattern_details: None,
             callees: vec![],
             explanation: None,
         };
@@ -852,6 +929,23 @@ mod tests {
         assert!(delta.baseline);
         assert_eq!(delta.deltas.len(), 1);
         assert_eq!(delta.deltas[0].status, FunctionStatus::New);
+    }
+
+    #[test]
+    fn test_delta_commit_metadata_reports_actual_base_not_head_immediate_parent() {
+        // `current`'s own immediate git-parent ("head_immediate_parent") is NOT the
+        // snapshot actually being compared against -- `parent_snap` ("real_base_3_commits_back")
+        // is. The reported `commit.parent` must be the latter, matching what the delta was
+        // actually computed against, not a value read off current's own git metadata.
+        let current = create_test_snapshot("head_sha", "head_immediate_parent", 5, 4.8, "moderate");
+        let parent_snap =
+            create_test_snapshot("real_base_3_commits_back", "unused", 5, 4.8, "moderate");
+
+        let delta = Delta::new(&current, Some(&parent_snap)).expect("should compute delta");
+
+        assert!(!delta.baseline);
+        assert_eq!(delta.commit.sha, "head_sha");
+        assert_eq!(delta.commit.parent, "real_base_3_commits_back");
     }
 
     #[test]
@@ -1012,8 +1106,6 @@ mod tests {
             lrs: 1.0,
             band: RiskBand::Low,
             suppression_reason: None,
-            patterns: vec![],
-            pattern_details: None,
             callees: vec![],
             explanation: None,
         };
@@ -1107,6 +1199,7 @@ mod tests {
             },
             lrs,
             band,
+            line: 1,
         }
     }
 
@@ -1149,7 +1242,7 @@ mod tests {
 
     #[test]
     fn test_pr_risk_summary_nets_out_pure_rename() {
-        use crate::aggregates::{compute_pr_risk_summary, ChangeSizeThresholds};
+        use crate::aggregates::compute_pr_risk_summary;
 
         let state = make_state(5.4, RiskBand::Moderate);
         let mut deleted = make_delta_entry("old/path.ts::foo", FunctionStatus::Deleted);
@@ -1170,15 +1263,11 @@ mod tests {
             aggregates: None,
         };
 
-        let summary = compute_pr_risk_summary(&delta, 0, &ChangeSizeThresholds::default());
+        let summary = compute_pr_risk_summary(&delta, 0);
         assert_eq!(summary.new_count, 0, "pure rename must not count as new");
         assert_eq!(
             summary.deleted_count, 0,
             "pure rename must not count as deleted"
-        );
-        assert_eq!(
-            summary.pr_risk_score, 0.0,
-            "pure rename must contribute zero risk score"
         );
     }
 }

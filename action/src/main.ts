@@ -200,8 +200,9 @@ async function detectContext(): Promise<'pr' | 'push'> {
 }
 
 // A shallow checkout (the actions/checkout default) has no history to diff
-// against, so the PR path silently falls back to delta analysis instead of a
-// true base-vs-head comparison. Warn so that fallback isn't mistaken for the
+// against, so the PR path silently falls back to diff --auto-analyze with no
+// explicit base instead of a true base-vs-head comparison. Warn so that
+// fallback isn't mistaken for the
 // real thing.
 async function warnIfShallowClone(context: 'pr' | 'push'): Promise<void> {
   if (context !== 'pr') return;
@@ -225,9 +226,9 @@ async function warnIfShallowClone(context: 'pr' | 'push'): Promise<void> {
   if (stdout.trim() === 'true') {
     core.warning(
       "Checkout appears shallow (actions/checkout defaults to fetch-depth: 1), so there's " +
-        "no history to diff the PR's base against head. Falling back to delta analysis of the " +
-        'working tree instead of a true base-vs-head comparison. Add `fetch-depth: 0` to the ' +
-        'actions/checkout step to get full diff-based PR analysis.'
+        "no history to diff the PR's base against head. Falling back to diff --auto-analyze " +
+        'with no explicit base instead of a true base-vs-head comparison. Add `fetch-depth: 0` ' +
+        'to the actions/checkout step to get full diff-based PR analysis.'
     );
   }
 }
@@ -241,8 +242,8 @@ async function runFaultline(
     return runPRAnalysis(binaryPath, inputs);
   }
 
-  // Push: create snapshot for this commit
-  const args: string[] = ['analyze', inputs.path, '--mode', 'snapshot'];
+  // Push: create snapshot for this commit (every analyze run persists one by default now)
+  const args: string[] = ['analyze', inputs.path];
 
   if (inputs.minLrs) {
     args.push('--min-lrs', inputs.minLrs);
@@ -320,7 +321,7 @@ async function runPRAnalysis(
   inputs: FaultlineInputs
 ): Promise<FaultlineResult> {
   // Step 1: ensure HEAD snapshot exists so diff has something to compare against
-  const snapshotArgs = ['analyze', inputs.path, '--mode', 'snapshot', '--force'];
+  const snapshotArgs = ['analyze', inputs.path, '--force'];
   if (inputs.config) snapshotArgs.push('--config', inputs.config);
   if (inputs.minLrs) snapshotArgs.push('--min-lrs', inputs.minLrs);
   core.info('Creating HEAD snapshot...');
@@ -352,8 +353,8 @@ async function runPRAnalysis(
     });
 
     if (diffExitCode === 3) {
-      // Base snapshot missing — fall through to delta analysis
-      core.warning(`No snapshot for base ${baseSha.slice(0, 7)} — falling back to delta analysis.`);
+      // Base snapshot missing — fall through to diff --auto-analyze
+      core.warning(`No snapshot for base ${baseSha.slice(0, 7)} — falling back to diff --auto-analyze.`);
       core.warning('Run hotspots on your default branch to build the base snapshot.');
     } else {
       if (diffExitCode !== 0 && diffExitCode !== 1) {
@@ -372,10 +373,10 @@ async function runPRAnalysis(
 
       let diffResult: any;
       try {
-        diffResult = JSON.parse(diffStdout);
+        diffResult = unwrapDelta(JSON.parse(diffStdout));
       } catch {
-        core.warning('Failed to parse diff output — falling back to delta analysis.');
-        return runDeltaAnalysis(binaryPath, inputs);
+        core.warning('Failed to parse diff output — falling back to diff --auto-analyze.');
+        return runDiffAutoAnalyze(binaryPath, inputs);
       }
 
       const policy = diffResult.policy || { failed: [], warnings: [] };
@@ -400,15 +401,15 @@ async function runPRAnalysis(
     }
   }
 
-  // Step 3: fallback — delta analysis (no base snapshot available)
-  return runDeltaAnalysis(binaryPath, inputs);
+  // Step 3: fallback — diff --auto-analyze (no base snapshot available)
+  return runDiffAutoAnalyze(binaryPath, inputs);
 }
 
-async function runDeltaAnalysis(
+export async function runDiffAutoAnalyze(
   binaryPath: string,
   inputs: FaultlineInputs
 ): Promise<FaultlineResult> {
-  const args: string[] = ['analyze', inputs.path, '--mode', 'delta'];
+  const args: string[] = ['diff', '--auto-analyze'];
 
   if (policyGateEnabled(inputs.policy)) args.push('--policy');
   if (inputs.minLrs) args.push('--min-lrs', inputs.minLrs);
@@ -452,14 +453,18 @@ async function runDeltaAnalysis(
 
   let result: any;
   try {
-    result = JSON.parse(stdout);
+    result = unwrapDelta(JSON.parse(stdout));
   } catch (error) {
     core.error(`Failed to parse hotspots output: ${error}`);
     core.error(`Raw output: ${stdout}`);
     throw new Error('Failed to parse hotspots output');
   }
 
-  const violations = result.violations || [];
+  const policy = result.policy || { failed: [], warnings: [] };
+  const violations = result.violations || [
+    ...policy.failed.map((v: any) => ({ ...v, level: 'error' })),
+    ...policy.warnings.map((v: any) => ({ ...v, level: 'warning' }))
+  ];
   const errors = violations.filter((v: any) => v.level === 'error');
   const warnings = violations.filter((v: any) => v.level === 'warning');
 
@@ -470,7 +475,9 @@ async function runDeltaAnalysis(
   return {
     violations,
     passed,
-    summary: generateSummary(result, 'pr'),
+    summary: result.deltas
+      ? generateDiffBody(result, 'Diff (PR analysis)')
+      : generateSummary(result, 'pr'),
     reportPath: fs.existsSync(reportPath) ? reportPath : undefined
   };
 }
@@ -484,7 +491,7 @@ function generateSummary(result: any, context: 'pr' | 'push'): string {
   let summary = '# Hotspots Analysis Results\n\n';
 
   if (context === 'pr') {
-    summary += '**Mode:** Delta (PR analysis)\n\n';
+    summary += '**Mode:** Diff (PR analysis)\n\n';
   } else {
     summary += '**Mode:** Snapshot (baseline analysis)\n\n';
   }
@@ -531,7 +538,52 @@ function generateSummary(result: any, context: 'pr' | 'push'): string {
   return summary;
 }
 
-function generateDiffSummary(result: any, baseSha: string, headSha: string): string {
+// JSON output uses one envelope ({ schema_version, delta: { deltas, policy, aggregates } }).
+// Older output had those fields at the top level, so accept both shapes.
+export function unwrapDelta(raw: any): any {
+  return raw && typeof raw.delta === 'object' && raw.delta !== null ? raw.delta : raw;
+}
+
+const RANKING_LIMIT = 10;
+
+function functionParts(functionId: string): { name: string; file: string } {
+  const sep = functionId.lastIndexOf('::');
+  return sep === -1
+    ? { name: functionId, file: '' }
+    : { name: functionId.slice(sep + 2), file: functionId.slice(0, sep) };
+}
+
+// Ranked table of the functions this PR touched (new or modified), highest risk first,
+// shown whether or not any policy fired.
+function generateRankingSection(deltas: any[]): string {
+  const touched = deltas
+    .filter((d: any) => (d.status === 'new' || d.status === 'modified') && d.after)
+    .sort((a: any, b: any) => (b.after.lrs ?? 0) - (a.after.lrs ?? 0));
+  if (touched.length === 0) return '';
+
+  let out = '## Risk ranking (this PR)\n\n';
+  out += '| Function | File | LRS | Band | Status |\n';
+  out += '|----------|------|-----|------|--------|\n';
+  for (const d of touched.slice(0, RANKING_LIMIT)) {
+    const { name, file } = functionParts(String(d.function_id ?? ''));
+    const lrs = Number(d.after.lrs ?? 0).toFixed(1);
+    const change =
+      d.status === 'modified' && typeof d.delta?.lrs === 'number' && d.delta.lrs !== 0
+        ? ` (${d.delta.lrs > 0 ? '+' : ''}${d.delta.lrs.toFixed(1)})`
+        : '';
+    out += `| ${name} | ${file} | ${lrs}${change} | ${d.after.band ?? ''} | ${d.status} |\n`;
+  }
+  if (touched.length > RANKING_LIMIT) {
+    out += `\n*...and ${touched.length - RANKING_LIMIT} more*\n`;
+  }
+  return `${out}\n`;
+}
+
+export function generateDiffSummary(result: any, baseSha: string, headSha: string): string {
+  return generateDiffBody(result, `Diff (${baseSha.slice(0, 7)} → ${headSha.slice(0, 7)})`);
+}
+
+function generateDiffBody(result: any, modeLabel: string): string {
   const deltas = result.deltas || [];
   const policy = result.policy || { failed: [], warnings: [] };
 
@@ -540,15 +592,16 @@ function generateDiffSummary(result: any, baseSha: string, headSha: string): str
   const deleted = deltas.filter((d: any) => d.status === 'deleted');
 
   let summary = '# Hotspots Analysis Results\n\n';
-  summary += `**Mode:** Diff (${baseSha.slice(0, 7)} → ${headSha.slice(0, 7)})\n\n`;
+  summary += `**Mode:** ${modeLabel}\n\n`;
   summary += `**Changes:** ${modified.length} modified, ${newFns.length} new, ${deleted.length} deleted\n\n`;
 
   if (policy.failed.length === 0 && policy.warnings.length === 0) {
-    summary +=
-      deltas.length === 0
-        ? '✅ **No function changes detected.**\n'
-        : '✅ **No policy violations.**\n';
-    return summary;
+    if (deltas.length === 0) {
+      summary += '✅ **No function changes detected.**\n';
+      return summary;
+    }
+    summary += '✅ **No policy violations.**\n\n';
+    return summary + generateRankingSection(deltas);
   }
 
   summary += `**Policy:** ${policy.failed.length} blocking, ${policy.warnings.length} warning(s)\n\n`;
@@ -571,7 +624,7 @@ function generateDiffSummary(result: any, baseSha: string, headSha: string): str
     summary += '\n';
   }
 
-  return summary;
+  return summary + generateRankingSection(deltas);
 }
 
 // Identifies this action invocation's comment among possibly several on the

@@ -1,5 +1,6 @@
 //! Language-agnostic function body representation
 
+use std::sync::Arc;
 use swc_ecma_ast::BlockStmt;
 
 /// Language-agnostic function body
@@ -22,7 +23,7 @@ pub enum FunctionBody {
         /// The tree-sitter node ID for the function body block
         body_node: usize,
         /// The source code (needed to reconstruct the tree)
-        source: String,
+        source: Arc<str>,
     },
 
     /// Java function body
@@ -33,7 +34,7 @@ pub enum FunctionBody {
         /// The tree-sitter node ID for the function body block
         body_node: usize,
         /// The source code (needed to reconstruct the tree)
-        source: String,
+        source: Arc<str>,
     },
 
     /// Python function body
@@ -44,7 +45,7 @@ pub enum FunctionBody {
         /// The tree-sitter node ID for the function body block
         body_node: usize,
         /// The source code (needed to reconstruct the tree)
-        source: String,
+        source: Arc<str>,
     },
 
     /// Rust function body
@@ -63,7 +64,17 @@ pub enum FunctionBody {
         /// The tree-sitter node ID for the function body block
         body_node: usize,
         /// The source code (needed to reconstruct the tree)
-        source: String,
+        source: Arc<str>,
+    },
+
+    /// PHP function body
+    ///
+    /// Contains the tree-sitter node ID for the body and the source code.
+    Php {
+        /// The tree-sitter node ID for the function body
+        body_node: usize,
+        /// The source code (needed to reconstruct the tree)
+        source: Arc<str>,
     },
 
     /// C function body
@@ -73,7 +84,17 @@ pub enum FunctionBody {
         /// The tree-sitter node ID for the function body compound_statement
         body_node: usize,
         /// The source code (needed to reconstruct the tree)
-        source: String,
+        source: Arc<str>,
+    },
+
+    /// C++ function body
+    ///
+    /// Contains the tree-sitter node ID for the compound_statement and the source code.
+    Cpp {
+        /// The tree-sitter node ID for the function body compound_statement
+        body_node: usize,
+        /// The source code (needed to reconstruct the tree)
+        source: Arc<str>,
     },
 }
 
@@ -118,6 +139,16 @@ impl FunctionBody {
         matches!(self, FunctionBody::C { .. })
     }
 
+    /// Check if this is a C++ function body
+    pub fn is_cpp(&self) -> bool {
+        matches!(self, FunctionBody::Cpp { .. })
+    }
+
+    /// Check if this is a PHP function body
+    pub fn is_php(&self) -> bool {
+        matches!(self, FunctionBody::Php { .. })
+    }
+
     /// Get the ECMAScript body, if this is one
     ///
     /// # Panics
@@ -148,9 +179,9 @@ impl FunctionBody {
     /// # Panics
     ///
     /// Panics if this is not a Go body. Use `is_go()` to check first.
-    pub fn as_go(&self) -> (usize, &str) {
+    pub fn as_go(&self) -> (usize, &Arc<str>) {
         match self {
-            FunctionBody::Go { body_node, source } => (*body_node, source.as_str()),
+            FunctionBody::Go { body_node, source } => (*body_node, source),
             _ => panic!("FunctionBody is not Go"),
         }
     }
@@ -160,9 +191,9 @@ impl FunctionBody {
     /// # Panics
     ///
     /// Panics if this is not a Java body. Use `is_java()` to check first.
-    pub fn as_java(&self) -> (usize, &str) {
+    pub fn as_java(&self) -> (usize, &Arc<str>) {
         match self {
-            FunctionBody::Java { body_node, source } => (*body_node, source.as_str()),
+            FunctionBody::Java { body_node, source } => (*body_node, source),
             _ => panic!("FunctionBody is not Java"),
         }
     }
@@ -172,9 +203,9 @@ impl FunctionBody {
     /// # Panics
     ///
     /// Panics if this is not a Python body. Use `is_python()` to check first.
-    pub fn as_python(&self) -> (usize, &str) {
+    pub fn as_python(&self) -> (usize, &Arc<str>) {
         match self {
-            FunctionBody::Python { body_node, source } => (*body_node, source.as_str()),
+            FunctionBody::Python { body_node, source } => (*body_node, source),
             _ => panic!("FunctionBody is not Python"),
         }
     }
@@ -196,9 +227,9 @@ impl FunctionBody {
     /// # Panics
     ///
     /// Panics if this is not a C# body. Use `is_csharp()` to check first.
-    pub fn as_csharp(&self) -> (usize, &str) {
+    pub fn as_csharp(&self) -> (usize, &Arc<str>) {
         match self {
-            FunctionBody::CSharp { body_node, source } => (*body_node, source.as_str()),
+            FunctionBody::CSharp { body_node, source } => (*body_node, source),
             _ => panic!("FunctionBody is not CSharp"),
         }
     }
@@ -208,10 +239,34 @@ impl FunctionBody {
     /// # Panics
     ///
     /// Panics if this is not a C body. Use `is_c()` to check first.
-    pub fn as_c(&self) -> (usize, &str) {
+    pub fn as_c(&self) -> (usize, &Arc<str>) {
         match self {
-            FunctionBody::C { body_node, source } => (*body_node, source.as_str()),
+            FunctionBody::C { body_node, source } => (*body_node, source),
             _ => panic!("FunctionBody is not C"),
+        }
+    }
+
+    /// Get the C++ body node ID and source, if this is a C++ function
+    ///
+    /// # Panics
+    ///
+    /// Panics if this is not a C++ body. Use `is_cpp()` to check first.
+    pub fn as_cpp(&self) -> (usize, &Arc<str>) {
+        match self {
+            FunctionBody::Cpp { body_node, source } => (*body_node, source),
+            _ => panic!("FunctionBody is not C++"),
+        }
+    }
+
+    /// Get the PHP body node ID and source, if this is a PHP function
+    ///
+    /// # Panics
+    ///
+    /// Panics if this is not a PHP body. Use `is_php()` to check first.
+    pub fn as_php(&self) -> (usize, &Arc<str>) {
+        match self {
+            FunctionBody::Php { body_node, source } => (*body_node, source),
+            _ => panic!("FunctionBody is not PHP"),
         }
     }
 }

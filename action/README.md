@@ -224,27 +224,28 @@ When run on main branch:
 ```markdown
 # Hotspots Analysis Results
 
-**Mode:** Delta (PR analysis)
+**Mode:** Diff (a1b2c3d → e4f5a6b)
 
-**Summary:** 2 error(s), 1 warning(s), 3 info
+**Changes:** 2 modified, 1 new, 0 deleted
 
-## ❌ Errors
+**Policy:** 1 blocking, 0 warning(s)
 
-| Function | File | LRS | Policy |
-|----------|------|-----|--------|
-| handleRequest | src/api.ts:45 | 9.2 | critical-introduction |
-| processPayment | src/payment.ts:120 | 8.7 | critical-introduction |
+## ❌ Blocking Violations
 
-## ⚠️ Warnings
+- handleRequest became critical (LRS 9.2)
 
-| Function | File | LRS | Policy |
-|----------|------|-----|--------|
-| parseInput | src/parser.ts:78 | 5.8 | attention-threshold |
+## Risk ranking (this PR)
 
-## 👀 Watch
-
-3 function(s) approaching thresholds
+| Function | File | LRS | Band | Status |
+|----------|------|-----|------|--------|
+| handleRequest | src/api.ts | 9.2 (+3.1) | critical | modified |
+| processPayment | src/payment.ts | 6.4 | high | new |
+| parseConfig | src/config.ts | 3.8 | moderate | modified |
 ```
+
+The ranking lists the functions the PR added or changed, highest risk first (top 10, with a
+count of the rest). It appears on every PR that touches functions, not only when a policy fires,
+so reviewers see where to look even when the gate passes.
 
 ### Job Summary
 
@@ -256,17 +257,6 @@ You can customize behavior with a `.hotspotsrc.json` file:
 
 ```json
 {
-  "thresholds": {
-    "moderate": 3.0,
-    "high": 6.0,
-    "critical": 9.0
-  },
-  "weights": {
-    "cc": 2.0,
-    "nd": 3.0,
-    "fo": 2.5,
-    "ns": 1.5
-  },
   "exclude": [
     "**/*.test.ts",
     "**/*.spec.ts"

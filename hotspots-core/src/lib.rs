@@ -19,10 +19,11 @@ pub mod cfg;
 pub mod compact;
 pub mod config;
 pub mod coupling;
-pub mod csv_report;
 pub mod db;
 pub mod delta;
 pub mod discover;
+pub mod flow;
+pub mod function_id;
 pub mod gate;
 pub mod git;
 pub mod history_signals;
@@ -31,9 +32,7 @@ pub mod imports;
 pub mod isolation_forest;
 pub mod language;
 pub mod metrics;
-pub mod models;
 pub mod parser;
-pub mod patterns;
 pub mod phrases;
 pub mod policy;
 pub mod prune;
@@ -44,12 +43,9 @@ pub mod sarif;
 pub mod scoring;
 pub mod snapshot;
 pub mod suppression;
-pub mod timing;
-pub mod touch_cache;
 pub mod trainer;
 pub mod trends;
 pub mod views;
-pub mod xlsx_report;
 
 pub use callgraph::CallGraph;
 pub use config::ResolvedConfig;
@@ -58,8 +54,6 @@ pub use report::{
     render_json, render_json_envelope, render_text, render_text_grouped, sort_reports,
     FunctionRiskReport,
 };
-pub use snapshot::TouchMode;
-pub use timing::{TimingCollector, TimingReport};
 
 use anyhow::{Context, Result};
 use swc_common::{sync::Lrc, SourceMap};
@@ -67,6 +61,17 @@ use swc_common::{sync::Lrc, SourceMap};
 pub struct AnalysisOptions {
     pub min_lrs: Option<f64>,
     pub top_n: Option<usize>,
+    /// Restrict analysis to these files (paths relative to the analysis root),
+    /// skipping the walk/parse/metrics cost for everything else. `None` (the
+    /// default) analyzes the whole tree, unchanged from prior behavior.
+    ///
+    /// This only narrows which files get parsed; it does not change how
+    /// cross-file aggregates (imports, co-change, call graph) are computed —
+    /// they still only see edges between files that were actually analyzed,
+    /// so a scoped run is a strict subset of what a full-repo run would see
+    /// for those aggregates, not a different answer for the scoped files
+    /// themselves.
+    pub file_allowlist: Option<std::collections::HashSet<std::path::PathBuf>>,
 }
 
 /// Analyze files at the given path with default configuration
@@ -99,47 +104,20 @@ pub fn analyze_with_progress(
     resolved_config: Option<&ResolvedConfig>,
     progress: Option<&(dyn Fn(usize, usize) + Send + Sync)>,
 ) -> anyhow::Result<Vec<FunctionRiskReport>> {
-    analyze_with_progress_and_timing(path, options, resolved_config, progress, None)
-}
-
-/// Like [`analyze_with_progress`] but also accepts an optional [`TimingCollector`]
-/// to record per-phase wall-clock timing (discover/parse/cfg/metrics/scoring/
-/// aggregate). Passing `None` is identical to [`analyze_with_progress`] — every
-/// instrumentation point is skipped, not just cheap.
-pub fn analyze_with_progress_and_timing(
-    path: &std::path::Path,
-    options: AnalysisOptions,
-    resolved_config: Option<&ResolvedConfig>,
-    progress: Option<&(dyn Fn(usize, usize) + Send + Sync)>,
-    timing: Option<&timing::TimingCollector>,
-) -> anyhow::Result<Vec<FunctionRiskReport>> {
     use rayon::prelude::*;
     use std::sync::atomic::{AtomicUsize, Ordering};
-    use std::time::Instant;
-
-    // Build weights/thresholds from config
-    let weights = resolved_config.map(|c| risk::LrsWeights {
-        cc: c.weight_cc,
-        nd: c.weight_nd,
-        fo: c.weight_fo,
-        ns: c.weight_ns,
-    });
-    let thresholds = resolved_config.map(|c| risk::RiskThresholds {
-        moderate: c.moderate_threshold,
-        high: c.high_threshold,
-        critical: c.critical_threshold,
-    });
-    let pattern_thresholds = resolved_config.map(|c| &c.pattern_thresholds);
 
     // Collect and filter source files upfront so the total is known before analysis begins
-    let discover_start = timing.map(|_| Instant::now());
-    let source_files: Vec<_> = collect_source_files(path)?
+    let (collected, ignored) = collect_source_files_with_ignored(path)?;
+    let source_files: Vec<_> = collected
         .into_iter()
-        .filter(|f| resolved_config.map_or(true, |c| c.should_include(f)))
+        .filter(|f| resolved_config.is_none_or(|c| c.should_include(f)))
+        .filter(|f| file_allowed(f, path, options.file_allowlist.as_ref()))
         .collect();
-    if let (Some(tc), Some(start)) = (timing, discover_start) {
-        tc.discover.record(start.elapsed());
-    }
+    let ignored: Vec<_> = ignored
+        .into_iter()
+        .filter(|f| resolved_config.is_none_or(|c| c.should_include(f)))
+        .collect();
     let total_files = source_files.len();
 
     if total_files > 0 {
@@ -157,15 +135,8 @@ pub fn analyze_with_progress_and_timing(
             .enumerate()
             .map(|(file_index, file_path)| {
                 let cm: Lrc<SourceMap> = Default::default();
-                let result = analysis::analyze_file_with_config_and_timing(
-                    file_path,
-                    &cm,
-                    file_index,
-                    &options,
-                    weights.as_ref(),
-                    thresholds.as_ref(),
-                    pattern_thresholds,
-                    timing,
+                let result = analysis::analyze_file_with_config(
+                    file_path, &cm, file_index, &options, None, None,
                 );
                 let done = counter.fetch_add(1, Ordering::Relaxed) + 1;
                 if let Some(f) = progress {
@@ -180,7 +151,6 @@ pub fn analyze_with_progress_and_timing(
 
     let mut skipped_files: usize = 0;
 
-    let aggregate_start = timing.map(|_| Instant::now());
     let final_reports = if let Some(top_n) = options.top_n {
         // Bounded min-heap: maintain at most top_n reports keyed by lrs ascending
         // so the root is always the lowest score seen so far.
@@ -244,12 +214,12 @@ pub fn analyze_with_progress_and_timing(
         }
         sort_reports(all_reports)
     };
-    if let (Some(tc), Some(start)) = (timing, aggregate_start) {
-        tc.aggregate.record(start.elapsed());
-    }
 
     if skipped_files > 0 {
         eprintln!("Skipped {} file(s) due to analysis errors", skipped_files);
+    }
+    if let Some(line) = summarize_unsupported_files(&ignored) {
+        eprintln!("{line}");
     }
 
     Ok(final_reports)
@@ -287,22 +257,153 @@ fn is_supported_source_file(filename: &str) -> bool {
 ///
 /// Pure filesystem I/O: no git calls, no parsing.
 pub fn collect_source_files(path: &std::path::Path) -> Result<Vec<std::path::PathBuf>> {
-    let mut files = Vec::new();
+    Ok(collect_source_files_with_ignored(path)?.0)
+}
+
+/// Source files found while walking, split into those we can analyze and those written in
+/// a language we recognise as source code but do not support.
+/// True if `file` should be analyzed given an optional allowlist of
+/// root-relative paths. `None` allowlist means "analyze everything"
+/// (unchanged default behavior).
+fn file_allowed(
+    file: &std::path::Path,
+    root: &std::path::Path,
+    allowlist: Option<&std::collections::HashSet<std::path::PathBuf>>,
+) -> bool {
+    let Some(allowlist) = allowlist else {
+        return true;
+    };
+    match file.strip_prefix(root) {
+        Ok(rel) => allowlist.contains(rel),
+        Err(_) => allowlist.contains(file),
+    }
+}
+
+#[cfg(test)]
+mod file_allowed_tests {
+    use super::file_allowed;
+    use std::collections::HashSet;
+    use std::path::PathBuf;
+
+    #[test]
+    fn none_allowlist_allows_everything() {
+        let file = PathBuf::from("/repo/src/a.rs");
+        let root = PathBuf::from("/repo");
+        assert!(file_allowed(&file, &root, None));
+    }
+
+    #[test]
+    fn allowlist_matches_root_relative_path() {
+        let allow: HashSet<PathBuf> = [PathBuf::from("src/a.rs")].into_iter().collect();
+        let root = PathBuf::from("/repo");
+        assert!(file_allowed(
+            &PathBuf::from("/repo/src/a.rs"),
+            &root,
+            Some(&allow)
+        ));
+        assert!(!file_allowed(
+            &PathBuf::from("/repo/src/b.rs"),
+            &root,
+            Some(&allow)
+        ));
+    }
+
+    #[test]
+    fn falls_back_to_absolute_path_when_not_under_root() {
+        let allow: HashSet<PathBuf> = [PathBuf::from("/other/a.rs")].into_iter().collect();
+        let root = PathBuf::from("/repo");
+        assert!(file_allowed(
+            &PathBuf::from("/other/a.rs"),
+            &root,
+            Some(&allow)
+        ));
+    }
+}
+
+#[derive(Default)]
+struct SourceWalk {
+    files: Vec<std::path::PathBuf>,
+    unsupported: Vec<std::path::PathBuf>,
+}
+
+/// Like [`collect_source_files`], but also returns files in recognised-but-unsupported
+/// languages (for example C++), so callers can say what was left out instead of ignoring
+/// it silently. Same single walk and same pruned directories.
+pub fn collect_source_files_with_ignored(
+    path: &std::path::Path,
+) -> Result<(Vec<std::path::PathBuf>, Vec<std::path::PathBuf>)> {
+    let mut walk = SourceWalk::default();
 
     if path.is_file() {
         if let Some(filename) = path.file_name().and_then(|n| n.to_str()) {
             if is_supported_source_file(filename) {
-                files.push(path.to_path_buf());
+                walk.files.push(path.to_path_buf());
+            } else if unsupported_language_extension(filename).is_some() {
+                walk.unsupported.push(path.to_path_buf());
             }
         }
     } else if path.is_dir() {
-        collect_source_files_recursive(path, &mut files)?;
+        collect_source_files_recursive(path, &mut walk)?;
     }
 
     // Sort files for deterministic order
-    files.sort();
+    walk.files.sort();
+    walk.unsupported.sort();
 
-    Ok(files)
+    Ok((walk.files, walk.unsupported))
+}
+
+/// Source-file extensions for languages hotspots does not analyze. Listing them lets a run
+/// report what it left out; it is not a promise of future support. Kept to extensions that
+/// almost always mean source code (so `.m`, which may be MATLAB or Objective-C, is in,
+/// but `.h`, which we do parse as C, is not).
+const UNSUPPORTED_SOURCE_EXTENSIONS: &[&str] = &[
+    "kt", "kts", // Kotlin
+    "swift", "rb", "scala", "dart", "lua", "m", "mm", "cu", "cuh",
+];
+
+/// The (lowercased) extension if `filename` is a source file in an unsupported language.
+fn unsupported_language_extension(filename: &str) -> Option<String> {
+    let ext = std::path::Path::new(filename)
+        .extension()?
+        .to_str()?
+        .to_ascii_lowercase();
+    UNSUPPORTED_SOURCE_EXTENSIONS
+        .contains(&ext.as_str())
+        .then_some(ext)
+}
+
+/// One stderr line saying how many source files were not analyzed, by extension, largest
+/// first. `None` when nothing was left out.
+pub fn summarize_unsupported_files(unsupported: &[std::path::PathBuf]) -> Option<String> {
+    if unsupported.is_empty() {
+        return None;
+    }
+    let mut by_ext: std::collections::BTreeMap<String, usize> = std::collections::BTreeMap::new();
+    for path in unsupported {
+        if let Some(ext) = path
+            .file_name()
+            .and_then(|n| n.to_str())
+            .and_then(unsupported_language_extension)
+        {
+            *by_ext.entry(ext).or_default() += 1;
+        }
+    }
+    let mut counts: Vec<(String, usize)> = by_ext.into_iter().collect();
+    if counts.is_empty() {
+        return None;
+    }
+    counts.sort_by(|a, b| b.1.cmp(&a.1).then_with(|| a.0.cmp(&b.0)));
+    let total: usize = counts.iter().map(|(_, n)| n).sum();
+    let detail = counts
+        .iter()
+        .map(|(ext, n)| format!("{n} .{ext}"))
+        .collect::<Vec<_>>()
+        .join(", ");
+    Some(format!(
+        "Not analyzed: {total} source file(s) in unsupported languages ({detail}). \
+         Results cover only the supported languages; see docs/REFERENCE.md."
+    ))
 }
 
 /// Returns true for directory names that should not be traversed.
@@ -330,7 +431,7 @@ fn is_skipped_dir(name: &str) -> bool {
 fn process_dir_entry(
     path: std::path::PathBuf,
     metadata: std::fs::Metadata,
-    files: &mut Vec<std::path::PathBuf>,
+    walk: &mut SourceWalk,
 ) -> Result<()> {
     use std::ffi::OsStr;
 
@@ -344,11 +445,13 @@ fn process_dir_entry(
                 return Ok(());
             }
         }
-        collect_source_files_recursive(&path, files)?;
+        collect_source_files_recursive(&path, walk)?;
     } else if metadata.is_file() {
         if let Some(filename) = path.file_name().and_then(|n: &OsStr| n.to_str()) {
             if is_supported_source_file(filename) {
-                files.push(path);
+                walk.files.push(path);
+            } else if unsupported_language_extension(filename).is_some() {
+                walk.unsupported.push(path);
             }
         }
     }
@@ -357,10 +460,7 @@ fn process_dir_entry(
 }
 
 /// Recursively collect supported source files from a directory
-fn collect_source_files_recursive(
-    dir: &std::path::Path,
-    files: &mut Vec<std::path::PathBuf>,
-) -> Result<()> {
+fn collect_source_files_recursive(dir: &std::path::Path, walk: &mut SourceWalk) -> Result<()> {
     for entry_result in std::fs::read_dir(dir)
         .with_context(|| format!("Failed to read directory: {}", dir.display()))?
     {
@@ -368,7 +468,7 @@ fn collect_source_files_recursive(
         let path = entry.path();
         let metadata = std::fs::symlink_metadata(&path)
             .with_context(|| format!("Failed to read metadata: {}", path.display()))?;
-        process_dir_entry(path, metadata, files)?;
+        process_dir_entry(path, metadata, walk)?;
     }
 
     Ok(())
@@ -609,4 +709,68 @@ pub fn build_call_graph(
     graph.total_callee_names = total;
     graph.resolved_callee_names = resolved;
     Ok(graph)
+}
+
+#[cfg(test)]
+mod unsupported_language_tests {
+    use super::*;
+    use std::path::PathBuf;
+
+    fn paths(names: &[&str]) -> Vec<PathBuf> {
+        names.iter().map(PathBuf::from).collect()
+    }
+
+    #[test]
+    fn nothing_left_out_means_no_line() {
+        assert_eq!(summarize_unsupported_files(&[]), None);
+    }
+
+    #[test]
+    fn line_counts_by_extension_largest_first() {
+        let line = summarize_unsupported_files(&paths(&[
+            "a/x.rb",
+            "a/y.rb",
+            "a/z.rb",
+            "b/w.swift",
+            "c/q.kt",
+        ]))
+        .unwrap();
+        assert!(line.contains("5 source file(s)"), "{line}");
+        assert!(line.contains("3 .rb, 1 .kt, 1 .swift"), "{line}");
+    }
+
+    #[test]
+    fn extension_match_is_case_insensitive() {
+        let line = summarize_unsupported_files(&paths(&["a/X.RB", "a/y.rb"])).unwrap();
+        assert!(line.contains("2 .rb"), "{line}");
+    }
+
+    #[test]
+    fn list_never_overlaps_a_supported_language() {
+        // If a language is added to the registry (C++ was the last), this fails until
+        // it is removed from UNSUPPORTED_SOURCE_EXTENSIONS, so the line never calls a
+        // supported language unsupported.
+        for ext in UNSUPPORTED_SOURCE_EXTENSIONS {
+            assert!(
+                language::Language::from_extension(ext).is_none(),
+                ".{ext} is supported but still listed as unsupported"
+            );
+        }
+    }
+
+    #[test]
+    fn walk_separates_supported_unsupported_and_other_files() {
+        let dir = tempfile::tempdir().unwrap();
+        for name in ["a.py", "b.rb", "c.swift", "d.txt", "e.go"] {
+            std::fs::write(dir.path().join(name), "x").unwrap();
+        }
+        let (files, ignored) = collect_source_files_with_ignored(dir.path()).unwrap();
+        let names = |v: &[PathBuf]| -> Vec<String> {
+            v.iter()
+                .map(|p| p.file_name().unwrap().to_string_lossy().into_owned())
+                .collect()
+        };
+        assert_eq!(names(&files), ["a.py", "e.go"]);
+        assert_eq!(names(&ignored), ["b.rb", "c.swift"]); // .txt is not source code
+    }
 }

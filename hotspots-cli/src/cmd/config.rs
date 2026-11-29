@@ -48,7 +48,7 @@ pub(crate) fn handle_config(action: ConfigAction) -> anyhow::Result<()> {
                 }
                 Err(e) => {
                     eprintln!("Config validation failed: {:#}", e);
-                    std::process::exit(1);
+                    std::process::exit(crate::exit_codes::CONFIG_INVALID);
                 }
             }
         }
@@ -63,17 +63,6 @@ pub(crate) fn handle_config(action: ConfigAction) -> anyhow::Result<()> {
             } else {
                 println!("  Source: defaults (no config file found)");
             }
-            println!();
-            println!("Weights:");
-            println!("  cc: {}", resolved.weight_cc);
-            println!("  nd: {}", resolved.weight_nd);
-            println!("  fo: {}", resolved.weight_fo);
-            println!("  ns: {}", resolved.weight_ns);
-            println!();
-            println!("Thresholds:");
-            println!("  moderate: {}", resolved.moderate_threshold);
-            println!("  high: {}", resolved.high_threshold);
-            println!("  critical: {}", resolved.critical_threshold);
             println!();
             println!("Filters:");
             println!(
@@ -118,6 +107,8 @@ pub(crate) fn handle_config(action: ConfigAction) -> anyhow::Result<()> {
                 policy_mode_str(resolved.excessive_risk_regression_mode),
                 reason_suffix(resolved.excessive_risk_regression_reason.as_deref())
             );
+            println!();
+            println!("{}", crate::cmd::telemetry::status_line());
         }
     }
     Ok(())

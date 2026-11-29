@@ -5,10 +5,207 @@ All notable changes to this project will be documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
-## [Unreleased]
+## [5.0.2] - 2026-11-27
+
+### Bug Fixes
+- Split diff --policy exit code for tool errors vs violations (#387)
+
+## [5.0.1] - 2026-11-26
+
+### Bug Fixes
+- Drop removed --mode flag from CI and docs (#382)
+- Update cookie and url to patch RUSTSEC-2026-0594 and RUSTSEC-2026-0592 (#385)
+
+
+### Documentation
+- Add missing --source-url, --axes, --label-before flags to REFERENCE.md (#377)
+
+## [5.0.0] - 2026-11-21
+
+### Documentation
+- Surface hotspots agent in README's common commands (#378)
+
+## [4.0.0] - 2026-11-20
+
+### Bug Fixes
+- Remove analyze --mode delta and analyze --policy (#375)
+
+
+### Documentation
+- Dogfood hotspots on its own diffs before calling a change done (#367)
+
+
+### Features
+- Add hotspots agent command (#376)
+
+## [3.8.4] - 2026-11-20
+
+### Bug Fixes
+- Delta commit metadata reports the actual base, not head's immediate parent (#369) (#374)
+
+## [3.8.3] - 2026-11-20
+
+### Bug Fixes
+- Exclude deleted functions from diff's --top N ranking (#372)
+- Deprecate analyze --mode delta in favor of diff (#370) (#373)
+
+## [3.8.2] - 2026-11-18
+
+### Bug Fixes
+- Stop spurious worktree-removal warnings, auto-gitignore .hotspots/ (5/5, #359) (#365)
+
+
+### Features
+- Diff auto-detects base ref when omitted (#362)
+- Scope --auto-analyze to the diff's changed files (opt-in) (#363)
+- Diff shows full file:line/function, disambiguates anonymous fns, adds --explain (#364)
+
+## [3.8.1] - 2026-11-17
+
+### Bug Fixes
+- Fail loudly when --policy can't be evaluated (1/5, #359) (#361)
+
+
+### Documentation
+- Link signal_confidence to public research page (#358)
+
+## [3.8.0] - 2026-11-15
+
+### Documentation
+- Link hotspots-public-research as the evidence behind scoring (#355)
+- Link hotspots-public-research from the docs homepage (#356)
+
+
+### Features
+- Add signal_confidence to snapshot summary (#357)
+
+## [3.7.0] - 2026-11-12
+
+### Documentation
+- Document the diff-relative top-decile file risk flag (#354)
+
+
+### Features
+- Add diff-relative top-decile file risk flag to hotspots diff (#353)
+
+## [3.6.2] - 2026-11-10
+
+### Bug Fixes
+- Bump rusqlite to 0.41 for RUSTSEC-2026-0459 (#352)
+
+
+### Documentation
+- Add npm download stats badge to README (#351)
+
+## [3.6.0] - 2026-11-08
+
+### Features
+- Surface docs.hotspots.dev/quickstart in README, --help, first run (#349)
+
+## [3.5.0] - 2026-11-08
+
+### Bug Fixes
+- Skip Qt translation .ts files instead of failing to parse them as TypeScript (#344)
+
+
+### Features
+- Parse most Flow-annotated JavaScript (TypeScript retry plus same-length rewrites) (#345)
+
+## [3.4.1] - 2026-11-08
+
+### Bug Fixes
+- Two shapes that left an unreachable node and dropped the function (C, C++, Java, C#) (#343)
+
+## [3.4.0] - 2026-11-07
+
+### Bug Fixes
+- Skip very deeply nested Rust, TS/JS and Go files instead of overflowing the stack (#341)
+
+
+### Documentation
+- Replace the 'not validated' caveat with the checked result (#340)
+
+
+### Features
+- Route .h files by code, not by words in comments (#342)
+
+## [3.3.4] - 2026-11-07
+
+### Bug Fixes
+- Walk the syntax tree iteratively when discovering functions (#339)
+
+## [3.3.3] - 2026-11-06
+
+### Bug Fixes
+- Don't count else-if chains as extra nesting depth (#338)
+
+## [3.3.2] - 2026-11-06
+
+### Bug Fixes
+- Split function ids at the first :: not the last (#337)
+
+## [3.3.1] - 2026-11-06
+
+### Bug Fixes
+- Exclude C/C++ test files by default (#336)
+
+## [3.3.0] - 2026-11-05
+
+### Features
+- Report source files left out because their language is unsupported (#334)
+- Add C++ support (.cpp .cc .cxx .hpp .hxx .hh) (#335)
+
+## [3.2.0] - 2026-11-05
+
+### Features
+- Add PHP language support (#332)
+
+## [3.1.0] - 2026-11-04
+
+### Bug Fixes
+- If/else with every branch returning or raising no longer skips the function (#326)
+- Read the delta envelope; always show the risk ranking in the PR comment (#327)
+
+
+### Documentation
+- Link evidence pages in hotspots-public-research (#324)
+- Document --html-output, link evidence pages, point feature requests at Issues (#329)
+
+
+### Features
+- --html-output writes the HTML report from the same analysis (#325)
+- Phase labels, elapsed time and ETA in non-TTY progress (#328)
+
+
+### Performance
+- Index functions by (commit, file) so the churn update stops scanning (#330)
+
+## [3.0.0] - 2026-11-03
+
+### Features
+- Simplify to the evidence-backed surface (fixed-scale activity risk, schema 6) (#323)
+
+## [2.6.3] - 2026-11-01
+
+### Bug Fixes
+- Skip generated files and cap source size to stop runaway analysis (#318)
+- Share one source string per file and remove per-function O(file) work (#320)
+
+## [2.6.2] - 2026-10-31
+
+### Bug Fixes
+- Allow 3s for the ping so real requests succeed (#317)
+
+## [2.6.0] - 2026-10-31
 
 ### Bug Fixes
 - Bump zip to 9.0.5 for CVE-2026-115905 (#312)
+- Skip control flow in dead code instead of panicking (#314)
+- Retry failed pings after an hour, bound the request, show status (#315)
+
+
+### Features
+- Add opt-in anonymous telemetry (#311)
 
 ## [2.5.0] - 2026-10-28
 
@@ -636,6 +833,32 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 ### Features
 - Add GitHub Action for CI/CD integration (Task 2.1) (#3)
 
+[5.0.2]: https://github.com/Stephen-Collins-tech/hotspots/releases/tag/v5.0.2
+[5.0.1]: https://github.com/Stephen-Collins-tech/hotspots/releases/tag/v5.0.1
+[5.0.0]: https://github.com/Stephen-Collins-tech/hotspots/releases/tag/v5.0.0
+[4.0.0]: https://github.com/Stephen-Collins-tech/hotspots/releases/tag/v4.0.0
+[3.8.4]: https://github.com/Stephen-Collins-tech/hotspots/releases/tag/v3.8.4
+[3.8.3]: https://github.com/Stephen-Collins-tech/hotspots/releases/tag/v3.8.3
+[3.8.2]: https://github.com/Stephen-Collins-tech/hotspots/releases/tag/v3.8.2
+[3.8.1]: https://github.com/Stephen-Collins-tech/hotspots/releases/tag/v3.8.1
+[3.8.0]: https://github.com/Stephen-Collins-tech/hotspots/releases/tag/v3.8.0
+[3.7.0]: https://github.com/Stephen-Collins-tech/hotspots/releases/tag/v3.7.0
+[3.6.2]: https://github.com/Stephen-Collins-tech/hotspots/releases/tag/v3.6.2
+[3.6.0]: https://github.com/Stephen-Collins-tech/hotspots/releases/tag/v3.6.0
+[3.5.0]: https://github.com/Stephen-Collins-tech/hotspots/releases/tag/v3.5.0
+[3.4.1]: https://github.com/Stephen-Collins-tech/hotspots/releases/tag/v3.4.1
+[3.4.0]: https://github.com/Stephen-Collins-tech/hotspots/releases/tag/v3.4.0
+[3.3.4]: https://github.com/Stephen-Collins-tech/hotspots/releases/tag/v3.3.4
+[3.3.3]: https://github.com/Stephen-Collins-tech/hotspots/releases/tag/v3.3.3
+[3.3.2]: https://github.com/Stephen-Collins-tech/hotspots/releases/tag/v3.3.2
+[3.3.1]: https://github.com/Stephen-Collins-tech/hotspots/releases/tag/v3.3.1
+[3.3.0]: https://github.com/Stephen-Collins-tech/hotspots/releases/tag/v3.3.0
+[3.2.0]: https://github.com/Stephen-Collins-tech/hotspots/releases/tag/v3.2.0
+[3.1.0]: https://github.com/Stephen-Collins-tech/hotspots/releases/tag/v3.1.0
+[3.0.0]: https://github.com/Stephen-Collins-tech/hotspots/releases/tag/v3.0.0
+[2.6.3]: https://github.com/Stephen-Collins-tech/hotspots/releases/tag/v2.6.3
+[2.6.2]: https://github.com/Stephen-Collins-tech/hotspots/releases/tag/v2.6.2
+[2.6.0]: https://github.com/Stephen-Collins-tech/hotspots/releases/tag/v2.6.0
 [2.5.0]: https://github.com/Stephen-Collins-tech/hotspots/releases/tag/v2.5.0
 [2.4.0]: https://github.com/Stephen-Collins-tech/hotspots/releases/tag/v2.4.0
 [2.2.1]: https://github.com/Stephen-Collins-tech/hotspots/releases/tag/v2.2.1

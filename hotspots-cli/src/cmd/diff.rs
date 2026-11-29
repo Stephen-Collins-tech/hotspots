@@ -1,4 +1,3 @@
-use crate::cmd::analyze::analyze_and_persist_at_ref;
 use crate::util::{find_repo_root, write_html_report};
 use crate::OutputFormat;
 use anyhow::Context;
@@ -17,7 +16,7 @@ enum LoadError {
 }
 
 pub(crate) struct DiffArgs {
-    pub base: String,
+    pub base: Option<String>,
     pub head: String,
     pub format: OutputFormat,
     pub output: Option<PathBuf>,
@@ -25,6 +24,8 @@ pub(crate) struct DiffArgs {
     pub top: Option<usize>,
     pub config_path: Option<PathBuf>,
     pub auto_analyze: bool,
+    pub scope_to_diff: bool,
+    pub explain: bool,
 }
 
 pub(crate) fn handle_diff(args: DiffArgs) -> anyhow::Result<()> {
@@ -37,6 +38,8 @@ pub(crate) fn handle_diff(args: DiffArgs) -> anyhow::Result<()> {
         top,
         config_path,
         auto_analyze,
+        scope_to_diff,
+        explain,
     } = args;
 
     let repo_root = find_repo_root(&std::env::current_dir()?)?;
@@ -45,20 +48,68 @@ pub(crate) fn handle_diff(args: DiffArgs) -> anyhow::Result<()> {
         hotspots_core::config::load_and_resolve(&repo_root, config_path.as_deref())
             .context("failed to load configuration")?;
 
+    // When --base is omitted, auto-detect the merge-base against the repo's
+    // default branch (same resolution order analyze's PR-delta mode uses).
+    // Unlike that path, failure here is a hard error rather than a silent
+    // fallback — `diff` has no implicit parent to fall back to, so silently
+    // picking something would be more surprising than failing loudly.
+    let base = match base {
+        Some(base) => base,
+        None => {
+            let auto = git::resolve_merge_base_auto().ok_or_else(|| {
+                anyhow::anyhow!(
+                    "could not auto-detect a base ref (no merge-base found against \
+                     main/master/develop/trunk). Pass --base explicitly, e.g. \
+                     `hotspots diff <base> {head}`."
+                )
+            })?;
+            eprintln!("Comparing {head} against auto-detected merge-base {auto}");
+            auto
+        }
+    };
+
     // Resolve both refs to full SHAs
     let base_sha = git::resolve_ref_to_sha(&repo_root, &base)
         .with_context(|| format!("failed to resolve base ref '{base}'"))?;
     let head_sha = git::resolve_ref_to_sha(&repo_root, &head)
         .with_context(|| format!("failed to resolve head ref '{head}'"))?;
 
+    // --scope-to-diff restricts auto-analysis to files the base..head diff
+    // actually touches (benchmarked at ~50-70x less memory/time than a
+    // full-repo walk on a 49-file PR). This only narrows which files get
+    // parsed for the snapshot that's missing; it does not change delta
+    // computation itself, and it is opt-in rather than the --auto-analyze
+    // default because scoping a snapshot to a file subset is not yet
+    // verified to always produce identical function-level results to a
+    // full-repo snapshot (e.g. cross-file call-graph effects outside the
+    // scoped set are not accounted for).
+    let file_allowlist: Option<std::collections::HashSet<PathBuf>> = if scope_to_diff {
+        let changed = git::diff_line_sets_at(&repo_root, &base_sha, &head_sha).unwrap_or_default();
+        Some(changed.keys().map(PathBuf::from).collect())
+    } else {
+        None
+    };
+
     // Load (or auto-analyze) both snapshots before bailing, so the user sees
     // all problems at once. Auto-analysis failures exit immediately with code 2
     // so CI can distinguish them from retriable "snapshot missing" conditions
     // (exit 3).
-    let base_snapshot =
-        load_snapshot_or_report(&repo_root, &base, &base_sha, auto_analyze, &resolved_config);
-    let head_snapshot =
-        load_snapshot_or_report(&repo_root, &head, &head_sha, auto_analyze, &resolved_config);
+    let base_snapshot = load_snapshot_or_report(
+        &repo_root,
+        &base,
+        &base_sha,
+        auto_analyze,
+        &resolved_config,
+        file_allowlist.as_ref(),
+    );
+    let head_snapshot = load_snapshot_or_report(
+        &repo_root,
+        &head,
+        &head_sha,
+        auto_analyze,
+        &resolved_config,
+        file_allowlist.as_ref(),
+    );
 
     let (base_snapshot, head_snapshot) = match (base_snapshot, head_snapshot) {
         (Ok(b), Ok(h)) => (b, h),
@@ -77,10 +128,10 @@ pub(crate) fn handle_diff(args: DiffArgs) -> anyhow::Result<()> {
                 }
             }
             if any_failed {
-                std::process::exit(2);
+                std::process::exit(crate::exit_codes::AUTO_ANALYZE_FAILED);
             }
             eprintln!("\nOnce both snapshots exist, re-run: hotspots diff {base} {head}");
-            std::process::exit(3);
+            std::process::exit(crate::exit_codes::SNAPSHOT_MISSING);
         }
     };
 
@@ -112,30 +163,62 @@ pub(crate) fn handle_diff(args: DiffArgs) -> anyhow::Result<()> {
         &base_snapshot,
         &diff_lines,
     );
+    let current_file_risk = head_snapshot
+        .aggregates
+        .as_ref()
+        .map(|a| a.file_risk.as_slice())
+        .unwrap_or(&[]);
     delta_val.aggregates = Some(hotspots_core::aggregates::compute_delta_aggregates(
         &delta_val,
         current_co_change,
         prev_co_change,
         fn_changed_lines,
-        &resolved_config.change_size_thresholds,
+        current_file_risk,
     ));
 
-    // Filter out Unchanged, then optionally keep top N by risk magnitude
-    {
-        use hotspots_core::delta::FunctionStatus;
+    filter_and_truncate_to_top_n(&mut delta_val, top);
+
+    // Evaluate policy if requested
+    if policy {
+        let policy_results = hotspots_core::policy::evaluate_policies(&delta_val, &resolved_config)
+            .context("failed to evaluate policies")?;
+        if let Some(results) = policy_results {
+            delta_val.policy = Some(results);
+        }
+    }
+
+    // Render output
+    let has_blocking_failures = emit_diff_output(&delta_val, format, policy, output, explain)?;
+    if has_blocking_failures {
+        std::process::exit(crate::exit_codes::POLICY_VIOLATION);
+    }
+
+    Ok(())
+}
+
+/// Filters out `Unchanged` entries, then — if `top` is set — excludes `Deleted`
+/// entries entirely (they never rank, never count toward `n`) and truncates the
+/// remaining `New`/`Modified` entries to the top `n` by risk magnitude.
+///
+/// Deleted entries are excluded from `--top N` rather than ranked alongside New
+/// (by absolute LRS) because in our evaluation, ranking Deleted on the same
+/// absolute-LRS scale as New diluted recall of real regressions in the
+/// truncated view.
+fn filter_and_truncate_to_top_n(delta_val: &mut Delta, top: Option<usize>) {
+    use hotspots_core::delta::FunctionStatus;
+    delta_val
+        .deltas
+        .retain(|e| e.status != FunctionStatus::Unchanged);
+    if let Some(n) = top {
         delta_val
             .deltas
-            .retain(|e| e.status != FunctionStatus::Unchanged);
-    }
-    if let Some(n) = top {
-        use hotspots_core::delta::FunctionStatus;
+            .retain(|e| e.status != FunctionStatus::Deleted);
         delta_val.deltas.sort_by(|a, b| {
-            // New: rank by after.lrs; Deleted: rank by before.lrs; Modified: rank by |Δlrs|
+            // New: rank by after.lrs; Modified: rank by |Δlrs|
             let score = |e: &hotspots_core::delta::FunctionDeltaEntry| match e.status {
                 FunctionStatus::New => e.after.as_ref().map(|s| s.lrs).unwrap_or(0.0),
-                FunctionStatus::Deleted => e.before.as_ref().map(|s| s.lrs).unwrap_or(0.0),
                 FunctionStatus::Modified => e.delta.as_ref().map(|d| d.lrs.abs()).unwrap_or(0.0),
-                FunctionStatus::Unchanged => 0.0,
+                FunctionStatus::Deleted | FunctionStatus::Unchanged => 0.0,
             };
             score(b)
                 .partial_cmp(&score(a))
@@ -143,28 +226,6 @@ pub(crate) fn handle_diff(args: DiffArgs) -> anyhow::Result<()> {
         });
         delta_val.deltas.truncate(n);
     }
-
-    // Evaluate policy if requested
-    if policy {
-        let policy_results = hotspots_core::policy::evaluate_policies(
-            &delta_val,
-            &head_snapshot,
-            &repo_root,
-            &resolved_config,
-        )
-        .context("failed to evaluate policies")?;
-        if let Some(results) = policy_results {
-            delta_val.policy = Some(results);
-        }
-    }
-
-    // Render output
-    let has_blocking_failures = emit_diff_output(&delta_val, format, policy, output)?;
-    if has_blocking_failures {
-        std::process::exit(1);
-    }
-
-    Ok(())
 }
 
 /// Try to load a snapshot. When `auto_analyze` is true and the snapshot is
@@ -179,13 +240,20 @@ fn load_snapshot_or_report(
     sha: &str,
     auto_analyze: bool,
     resolved_config: &hotspots_core::config::ResolvedConfig,
+    file_allowlist: Option<&std::collections::HashSet<PathBuf>>,
 ) -> Result<hotspots_core::snapshot::Snapshot, LoadError> {
     match snapshot::load_snapshot(repo_root, sha) {
         Ok(Some(s)) => Ok(s),
         Ok(None) => {
             if auto_analyze {
                 eprintln!("[hotspots] auto-analyzing '{}' ({})...", git_ref, &sha[..8]);
-                analyze_and_persist_at_ref(repo_root, sha, resolved_config).map_err(|e| {
+                crate::cmd::analyze::analyze_and_persist_at_ref_scoped(
+                    repo_root,
+                    sha,
+                    resolved_config,
+                    file_allowlist,
+                )
+                .map_err(|e| {
                     LoadError::Failed(format!(
                         "error: auto-analysis failed for '{git_ref}' ({}): {e}",
                         &sha[..8]
@@ -211,6 +279,7 @@ fn emit_diff_output(
     format: OutputFormat,
     with_policy: bool,
     output: Option<PathBuf>,
+    explain: bool,
 ) -> anyhow::Result<bool> {
     let has_blocking_failures = delta_val
         .policy
@@ -220,16 +289,12 @@ fn emit_diff_output(
 
     match format {
         OutputFormat::Text => {
-            let text = render_diff_text(delta_val, with_policy)?;
+            let text = render_diff_text(delta_val, with_policy, explain)?;
             write_or_print(output, &text)?;
         }
         OutputFormat::Json => {
             let json = delta_val.to_json()?;
             write_or_print(output, &json)?;
-        }
-        OutputFormat::Jsonl => {
-            let jsonl = delta_val.to_jsonl()?;
-            write_or_print(output, &jsonl)?;
         }
         OutputFormat::Html => {
             let html = hotspots_core::html::render_html_delta(delta_val, None);
@@ -241,21 +306,6 @@ fn emit_diff_output(
         OutputFormat::Sarif => {
             anyhow::bail!(
                 "--format sarif is not supported for diff (use --format json or --format html)"
-            );
-        }
-        OutputFormat::Csv => {
-            anyhow::bail!(
-                "--format csv is not supported for diff (use --format json or --format html)"
-            );
-        }
-        OutputFormat::Xlsx => {
-            anyhow::bail!(
-                "--format xlsx is not supported for diff (use --format json or --format html)"
-            );
-        }
-        OutputFormat::LlmContext => {
-            anyhow::bail!(
-                "--format llm-context is not supported for diff (use --format json or --format html)"
             );
         }
     }
@@ -280,7 +330,7 @@ fn write_or_print(output: Option<PathBuf>, content: &str) -> anyhow::Result<()> 
     Ok(())
 }
 
-fn render_diff_text(delta_val: &Delta, with_policy: bool) -> anyhow::Result<String> {
+fn render_diff_text(delta_val: &Delta, with_policy: bool, explain: bool) -> anyhow::Result<String> {
     use hotspots_core::delta::FunctionStatus;
     use std::fmt::Write;
 
@@ -314,16 +364,9 @@ fn render_diff_text(delta_val: &Delta, with_policy: bool) -> anyhow::Result<Stri
     if let Some(summary) = delta_val.aggregates.as_ref().map(|a| &a.pr_summary) {
         writeln!(
             out,
-            "Changed lines in touched functions: {} · {} (strongest tested predictor of \
-             defect risk in our evaluation; size band is a display \
-             convenience, not itself research-derived — see docs/REFERENCE.md)",
-            summary.fn_changed_lines, summary.size_band
-        )?;
-        writeln!(
-            out,
-            "PR risk score: {:+.2} (band: {}) — structural signal, not validated as beating \
-             the line-count measure above",
-            summary.pr_risk_score,
+            "Changed lines in touched functions: {} (strongest tested predictor of defect \
+             risk in our evaluation) · highest band: {}",
+            summary.fn_changed_lines,
             summary.band.as_str()
         )?;
     }
@@ -336,59 +379,30 @@ fn render_diff_text(delta_val: &Delta, with_policy: bool) -> anyhow::Result<Stri
 
     writeln!(
         out,
-        "{:<12} {:<40} {:<30} {:<14}  {:<14}  BAND",
-        "STATUS", "FUNCTION", "FILE", "LRS", "CC"
+        "{:<12} {:<14}  {:<14}  {:<10} FILE:LINE FUNCTION",
+        "STATUS", "LRS", "CC", "BAND"
     )?;
     writeln!(out, "{}", "-".repeat(100))?;
 
+    // Files at or above the 90th percentile of file_risk_score among the files
+    // changed in this diff (not repo-wide) — see `compute_diff_file_risk_ranks`.
+    let top_decile_files: std::collections::HashSet<&str> = delta_val
+        .aggregates
+        .as_ref()
+        .map(|a| {
+            a.files
+                .iter()
+                .filter(|f| f.file_risk_top_decile)
+                .map(|f| f.file.as_str())
+                .collect()
+        })
+        .unwrap_or_default();
+
     for entry in &delta_val.deltas {
-        let status_label = match entry.status {
-            FunctionStatus::New => "new",
-            FunctionStatus::Deleted => "deleted",
-            FunctionStatus::Modified => "modified",
-            FunctionStatus::Unchanged => continue,
-        };
-
-        let lrs_str = match (&entry.before, &entry.after) {
-            (Some(b), Some(a)) => format!("{:.2} → {:.2}", b.lrs, a.lrs),
-            (None, Some(a)) => format!("— → {:.2}", a.lrs),
-            (Some(b), None) => format!("{:.2} → —", b.lrs),
-            (None, None) => "—".to_string(),
-        };
-
-        let cc_str = match (&entry.before, &entry.after) {
-            (Some(b), Some(a)) => format!("{} → {}", b.metrics.cc, a.metrics.cc),
-            (None, Some(a)) => format!("— → {}", a.metrics.cc),
-            (Some(b), None) => format!("{} → —", b.metrics.cc),
-            (None, None) => "—".to_string(),
-        };
-
-        let band_str = match entry.band_transition.as_ref() {
-            Some(t) => format!("{} → {}", t.from, t.to),
-            None => entry
-                .after
-                .as_ref()
-                .or(entry.before.as_ref())
-                .map(|s| s.band.as_str().to_string())
-                .unwrap_or_else(|| "-".to_string()),
-        };
-
-        // function_id is "file::function"; split for display
-        let (file_display, fn_display) = entry
-            .function_id
-            .split_once("::")
-            .unwrap_or(("", &entry.function_id));
-
-        writeln!(
-            out,
-            "{:<12} {:<40} {:<30} {:<14}  {:<14}  {}",
-            status_label,
-            crate::util::truncate_string(fn_display, 40),
-            crate::util::truncate_string(file_display, 30),
-            lrs_str,
-            cc_str,
-            band_str,
-        )?;
+        if entry.status == FunctionStatus::Unchanged {
+            continue;
+        }
+        write_diff_row(&mut out, entry, &top_decile_files, explain)?;
     }
 
     if with_policy {
@@ -403,6 +417,116 @@ fn render_diff_text(delta_val: &Delta, with_policy: bool) -> anyhow::Result<Stri
     }
 
     Ok(out)
+}
+
+/// Render one row of `render_diff_text`'s table, plus its optional
+/// `--explain` line. Extracted so `render_diff_text` itself stays focused on
+/// headline counts/header/policy, not per-row formatting.
+/// Formats a `before → after` arrow string for any pair of displayable
+/// values, collapsing the four before/after presence combinations that
+/// `write_diff_row`'s LRS/CC columns both need into one place.
+fn arrow<T: std::fmt::Display>(before: Option<T>, after: Option<T>) -> String {
+    match (before, after) {
+        (Some(b), Some(a)) => format!("{b} → {a}"),
+        (None, Some(a)) => format!("— → {a}"),
+        (Some(b), None) => format!("{b} → —"),
+        (None, None) => "—".to_string(),
+    }
+}
+
+fn band_column(entry: &hotspots_core::delta::FunctionDeltaEntry) -> String {
+    match entry.band_transition.as_ref() {
+        Some(t) => format!("{} → {}", t.from, t.to),
+        None => entry
+            .after
+            .as_ref()
+            .or(entry.before.as_ref())
+            .map(|s| s.band.as_str().to_string())
+            .unwrap_or_else(|| "-".to_string()),
+    }
+}
+
+/// `file:line` plus function name, with `<anonymous>` disambiguated by line
+/// (every closure in a file shares that literal name otherwise) and a
+/// `[top 10%]` marker when the file is in this diff's top decile by risk.
+fn file_and_function_columns(
+    entry: &hotspots_core::delta::FunctionDeltaEntry,
+    top_decile_files: &std::collections::HashSet<&str>,
+) -> (String, String) {
+    let (file_display, fn_display) = entry
+        .function_id
+        .split_once("::")
+        .unwrap_or(("", &entry.function_id));
+    let line = entry
+        .after
+        .as_ref()
+        .or(entry.before.as_ref())
+        .map(|s| s.line);
+
+    let fn_display = match line {
+        Some(line) if fn_display == "<anonymous>" => format!("<anonymous>@{line}"),
+        _ => fn_display.to_string(),
+    };
+
+    let file_col = match line {
+        Some(line) => format!("{file_display}:{line}"),
+        None => file_display.to_string(),
+    };
+    let file_col = if top_decile_files.contains(file_display) {
+        format!("{file_col} [top 10%]")
+    } else {
+        file_col
+    };
+
+    (file_col, fn_display)
+}
+
+fn write_diff_row(
+    out: &mut String,
+    entry: &hotspots_core::delta::FunctionDeltaEntry,
+    top_decile_files: &std::collections::HashSet<&str>,
+    explain: bool,
+) -> anyhow::Result<()> {
+    use hotspots_core::delta::FunctionStatus;
+    use std::fmt::Write;
+
+    let status_label = match entry.status {
+        FunctionStatus::New => "new",
+        FunctionStatus::Deleted => "deleted",
+        FunctionStatus::Modified => "modified",
+        FunctionStatus::Unchanged => return Ok(()),
+    };
+
+    let lrs_str = arrow(
+        entry.before.as_ref().map(|b| format!("{:.2}", b.lrs)),
+        entry.after.as_ref().map(|a| format!("{:.2}", a.lrs)),
+    );
+    let cc_str = arrow(
+        entry.before.as_ref().map(|b| b.metrics.cc),
+        entry.after.as_ref().map(|a| a.metrics.cc),
+    );
+    let band_str = band_column(entry);
+    let (file_col, fn_display) = file_and_function_columns(entry, top_decile_files);
+
+    // Full file:line and function name — never truncated, so a single row
+    // always has enough information to jump straight to the code.
+    writeln!(
+        out,
+        "{:<12} {:<14}  {:<14}  {:<10} {} {}",
+        status_label, lrs_str, cc_str, band_str, file_col, fn_display,
+    )?;
+
+    if explain {
+        if let Some(d) = &entry.delta {
+            writeln!(
+                out,
+                "             \u{2726} {}",
+                hotspots_core::delta::explain_delta(d)
+            )?;
+        }
+    }
+
+    Ok(())
 }
 
 #[cfg(test)]
@@ -426,6 +550,7 @@ mod tests {
             },
             lrs: 5.4,
             band: RiskBand::Moderate,
+            line: 1,
         }
     }
 
@@ -470,10 +595,68 @@ mod tests {
             aggregates: None,
         };
 
-        let text = render_diff_text(&delta_val, false).expect("render");
+        let text = render_diff_text(&delta_val, false, false).expect("render");
         assert!(
             text.starts_with("0 modified, 0 new, 0 deleted"),
             "pure rename should net to zero, got: {text}"
+        );
+    }
+
+    #[test]
+    fn test_top_n_excludes_deleted_in_favor_of_modified_regression() {
+        // A Deleted entry with a high absolute pre-deletion LRS used to rank
+        // alongside New/Modified by that same absolute scale, potentially
+        // crowding out a real (lower-magnitude) Modified regression out of a
+        // small --top N. Deleted should never win a slot now.
+        let mut high_lrs_deleted = state();
+        high_lrs_deleted.lrs = 50.0;
+        let deleted = FunctionDeltaEntry {
+            function_id: "old/path.go::BigDeletedFn".to_string(),
+            status: FunctionStatus::Deleted,
+            before: Some(high_lrs_deleted),
+            after: None,
+            delta: None,
+            band_transition: None,
+            suppression_reason: None,
+            rename_hint: None,
+        };
+
+        let small_delta = hotspots_core::delta::FunctionDelta {
+            cc: 1,
+            nd: 0,
+            fo: 0,
+            ns: 1,
+            lrs: 0.5,
+        };
+        let modified = FunctionDeltaEntry {
+            function_id: "src/real.go::RealRegression".to_string(),
+            status: FunctionStatus::Modified,
+            before: Some(state()),
+            after: Some(state()),
+            delta: Some(small_delta),
+            band_transition: None,
+            suppression_reason: None,
+            rename_hint: None,
+        };
+
+        let mut delta_val = Delta {
+            commit: DeltaCommitInfo {
+                sha: "head".to_string(),
+                parent: "base".to_string(),
+            },
+            baseline: false,
+            deltas: vec![deleted, modified],
+            policy: None,
+            aggregates: None,
+        };
+
+        filter_and_truncate_to_top_n(&mut delta_val, Some(1));
+
+        assert_eq!(delta_val.deltas.len(), 1);
+        assert_eq!(delta_val.deltas[0].status, FunctionStatus::Modified);
+        assert_eq!(
+            delta_val.deltas[0].function_id,
+            "src/real.go::RealRegression"
         );
     }
 }

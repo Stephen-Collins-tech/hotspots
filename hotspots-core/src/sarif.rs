@@ -180,7 +180,7 @@ pub fn render_sarif(snapshot: &Snapshot, repo_root: &Path) -> String {
                 _ => return None,
             };
 
-            let name = f.function_id.rsplit("::").next().unwrap_or("<anonymous>");
+            let name = crate::function_id::short_name(&f.function_id);
             let lrs = f.lrs;
             let cc = f.metrics.cc;
 
@@ -285,12 +285,7 @@ mod tests {
             callgraph: None,
             activity_risk: None,
             risk_factors: None,
-            percentile: None,
-            driver: None,
-            driver_detail: None,
-            quadrant: None,
-            patterns: vec![],
-            pattern_details: None,
+            tier: None,
             subsystem: None,
             authors_90d: None,
             directed_coupling: None,

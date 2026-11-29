@@ -17,6 +17,7 @@ use std::sync::OnceLock;
 
 static JIRA_RE: OnceLock<Regex> = OnceLock::new();
 static GITHUB_RE: OnceLock<Regex> = OnceLock::new();
+static CONVENTIONAL_PREFIX_RE: OnceLock<Regex> = OnceLock::new();
 
 fn jira_re() -> &'static Regex {
     JIRA_RE.get_or_init(|| Regex::new(r"([A-Z]+-\d+)").unwrap())
@@ -24,6 +25,15 @@ fn jira_re() -> &'static Regex {
 
 fn github_re() -> &'static Regex {
     GITHUB_RE.get_or_init(|| Regex::new(r"(?:fixes|closes|fixed|closed)?\s*#(\d+)").unwrap())
+}
+
+fn conventional_prefix_re() -> &'static Regex {
+    CONVENTIONAL_PREFIX_RE.get_or_init(|| {
+        Regex::new(
+            r"(?i)^(feat|fix|chore|docs|style|refactor|perf|test|build|ci|revert)(\([^)]*\))?!?:\s",
+        )
+        .unwrap()
+    })
 }
 
 /// Git context for the current commit
@@ -371,19 +381,30 @@ pub struct TempWorktree {
 
 impl Drop for TempWorktree {
     fn drop(&mut self) {
-        let result = git_at(
-            &self.repo_root,
-            &[
-                "worktree",
-                "remove",
-                "--force",
-                &self.path.to_string_lossy(),
-            ],
-        );
-        if let Err(e) = result {
+        // Nothing to clean up if the worktree is already gone (e.g. removed
+        // by an external process) — warning here would be noise, not
+        // actionable.
+        if !self.path.exists() {
+            return;
+        }
+        remove_worktree_with_retry(&self.repo_root, &self.path);
+    }
+}
+
+/// Removes a worktree, retrying once after a short delay before warning — a
+/// transient lock (another git process briefly holding
+/// `.git/worktrees/<name>/locked`) is the common recoverable case for a
+/// first-attempt failure.
+fn remove_worktree_with_retry(repo_root: &Path, path: &std::path::Path) {
+    let path_str = path.to_string_lossy();
+    let args = ["worktree", "remove", "--force", path_str.as_ref()];
+    if let Err(first_err) = git_at(repo_root, &args) {
+        std::thread::sleep(std::time::Duration::from_millis(100));
+        if let Err(retry_err) = git_at(repo_root, &args) {
             eprintln!(
-                "warning: failed to remove temporary worktree {}: {e}",
-                self.path.display()
+                "warning: failed to remove temporary worktree {} \
+                 (first attempt: {first_err}; retry: {retry_err})",
+                path.display()
             );
         }
     }
@@ -399,20 +420,18 @@ impl Drop for TempWorktree {
 pub fn create_worktree(repo_root: &Path, sha: &str) -> Result<TempWorktree> {
     let dir = std::env::temp_dir().join(format!("hotspots-worktree-{sha}-{}", std::process::id()));
 
-    // Always attempt to unregister any stale git worktree entry first.
-    // A temp cleaner may have removed the directory while the .git/worktrees
-    // metadata entry remains; `git worktree add` fails in that case even though
-    // `dir.exists()` returns false.
-    if let Err(e) = git_at(
+    // Speculatively unregister a stale git worktree entry first — a temp
+    // cleaner may have removed the directory while the .git/worktrees
+    // metadata entry remains, which would otherwise make `git worktree add`
+    // fail below even though `dir.exists()` returns false. This almost
+    // always has nothing to clean up (the common case is simply that no
+    // prior worktree was ever registered at this PID+sha path), so failure
+    // here is expected and silent; only a failure from the real `worktree
+    // add` call below is actionable.
+    let _ = git_at(
         repo_root,
         &["worktree", "remove", "--force", &dir.to_string_lossy()],
-    ) {
-        // Not fatal — the entry simply may not exist yet.
-        eprintln!(
-            "warning: failed to remove existing git worktree at {}: {e}",
-            dir.display()
-        );
-    }
+    );
     // Remove the directory itself if it is still present.
     if dir.exists() {
         std::fs::remove_dir_all(&dir).with_context(|| {
@@ -884,6 +903,12 @@ pub fn compute_fn_changed_lines(
 /// not separately measured (the git walk here is still one process call, just scanning a
 /// wider `--since` range).
 pub const TOUCH_WINDOW_DAYS: i64 = 365;
+
+/// Days of history mined for file co-change pairs.
+pub const CO_CHANGE_WINDOW_DAYS: u64 = 90;
+
+/// Minimum number of co-changes before a file pair is reported.
+pub const CO_CHANGE_MIN_COUNT: usize = 3;
 
 /// Compute touch metrics for all files in a repository using two git log calls.
 ///
@@ -1428,6 +1453,28 @@ pub fn extract_co_change_pairs(
     Ok(pairs)
 }
 
+/// Fraction of a repo's most recent commits whose subject line matches a
+/// Conventional-Commits-style prefix (`feat:`, `fix(scope)!:`, etc.), used as
+/// a proxy for how reliable the repo's other signals are likely to be. In
+/// our evaluation, this trailing-window rate (not a full-history rate --
+/// repos tend to adopt consistent commit-message conventions partway
+/// through their life, so a full-history average both over- and
+/// under-states current practice depending on when you ask) correlates
+/// with how well file-level authorship patterns predict future fixes.
+///
+/// Returns `None` if the repo has fewer than 20 commits, or if `git log`
+/// fails for any reason (e.g. not a git repository).
+pub fn conventional_prefix_rate(repo_path: &Path) -> Option<f64> {
+    let output = git_at(repo_path, &["log", "HEAD", "-n", "500", "--format=%s"]).ok()?;
+    let lines: Vec<&str> = output.lines().filter(|l| !l.trim().is_empty()).collect();
+    if lines.len() < 20 {
+        return None;
+    }
+    let re = conventional_prefix_re();
+    let n_matching = lines.iter().filter(|l| re.is_match(l)).count();
+    Some(n_matching as f64 / lines.len() as f64)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -1559,12 +1606,7 @@ index 3333333..4444444 100644
             callgraph: None,
             activity_risk: None,
             risk_factors: None,
-            percentile: None,
-            driver: None,
-            driver_detail: None,
-            quadrant: None,
-            patterns: vec![],
-            pattern_details: None,
+            tier: None,
             subsystem: None,
             authors_90d: None,
             directed_coupling: None,
@@ -2050,5 +2092,50 @@ index 3333333..4444444 100644
         assert_eq!(new["g.txt"], reference["g.txt"]);
         assert_eq!(reference["f.txt"], 10);
         assert_eq!(new["f.txt"], 8);
+    }
+
+    // -- conventional_prefix_rate --
+
+    fn write_commit_with_message(dir: &Path, ts: i64, name: &str, content: &str, message: &str) {
+        std::fs::write(dir.join(name), content).unwrap();
+        run_git_dated(dir, ts, &["add", "-A"]);
+        run_git_dated(dir, ts, &["commit", "-q", "-m", message]);
+    }
+
+    #[test]
+    fn conventional_prefix_rate_none_under_commit_floor() {
+        let tmp = tempfile::tempdir().unwrap();
+        let dir = tmp.path();
+        let x = 1_600_000_000;
+        run_git_dated(dir, x, &["init", "-q", "-b", "main"]);
+        for i in 0..5 {
+            write_commit_with_message(dir, x + i * DAY, "a.txt", &i.to_string(), "feat: x");
+        }
+        assert_eq!(conventional_prefix_rate(dir), None);
+    }
+
+    #[test]
+    fn conventional_prefix_rate_none_outside_git_repo() {
+        let tmp = tempfile::tempdir().unwrap();
+        assert_eq!(conventional_prefix_rate(tmp.path()), None);
+    }
+
+    #[test]
+    fn conventional_prefix_rate_counts_matching_prefixes() {
+        let tmp = tempfile::tempdir().unwrap();
+        let dir = tmp.path();
+        let x = 1_600_000_000;
+        run_git_dated(dir, x, &["init", "-q", "-b", "main"]);
+        // 20 commits: 5 conventional-prefixed, 15 not.
+        for i in 0..20 {
+            let message = if i < 5 {
+                format!("fix({i}): a bug")
+            } else {
+                format!("did a thing {i}")
+            };
+            write_commit_with_message(dir, x + i * DAY, "a.txt", &i.to_string(), &message);
+        }
+        let rate = conventional_prefix_rate(dir).expect("should have enough commits");
+        assert!((rate - 0.25).abs() < 1e-9, "rate was {rate}");
     }
 }

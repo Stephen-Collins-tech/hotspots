@@ -4,6 +4,7 @@ use crate::ast::FunctionNode;
 use crate::language::parser::{LanguageParser, ParsedModule};
 use crate::language::tree_sitter_utils::find_child_by_kind;
 use anyhow::{Context, Result};
+use std::sync::Arc;
 use tree_sitter::{Node, Parser, Tree};
 
 pub struct CSharpParser;
@@ -39,14 +40,14 @@ impl LanguageParser for CSharpParser {
 
         Ok(Box::new(CSharpModule {
             tree,
-            source: source.to_string(),
+            source: Arc::from(source),
         }))
     }
 }
 
 struct CSharpModule {
     tree: Tree,
-    source: String,
+    source: Arc<str>,
 }
 
 impl ParsedModule for CSharpModule {
@@ -59,9 +60,9 @@ impl ParsedModule for CSharpModule {
     }
 }
 
-fn discover_functions_recursive(
+fn discover_function_at(
     node: Node,
-    source: &str,
+    source: &Arc<str>,
     file_index: usize,
     functions: &mut Vec<FunctionNode>,
 ) {
@@ -78,16 +79,29 @@ fn discover_functions_recursive(
         }
         _ => {}
     }
+}
 
-    let mut cursor = node.walk();
-    for child in node.children(&mut cursor) {
-        discover_functions_recursive(child, source, file_index, functions);
+/// Pre-order walk with an explicit stack, so a very deep syntax tree (for example a generated
+/// 16k-entry lookup table that parses as a right-nested comma expression) cannot overflow the
+/// thread stack. Visit order, and therefore function indices, match the old recursive walk.
+fn discover_functions_recursive(
+    root: Node,
+    source: &Arc<str>,
+    file_index: usize,
+    functions: &mut Vec<FunctionNode>,
+) {
+    let mut stack = vec![root];
+    while let Some(node) = stack.pop() {
+        discover_function_at(node, source, file_index, functions);
+        let mut cursor = node.walk();
+        let children: Vec<Node> = node.children(&mut cursor).collect();
+        stack.extend(children.into_iter().rev());
     }
 }
 
 fn extract_function(
     node: Node,
-    source: &str,
+    source: &Arc<str>,
     file_index: usize,
     local_index: usize,
 ) -> Option<FunctionNode> {
@@ -108,7 +122,7 @@ fn extract_function(
 
     let body = FunctionBody::CSharp {
         body_node: body_node.id(),
-        source: source.to_string(),
+        source: Arc::clone(source),
     };
 
     Some(FunctionNode {

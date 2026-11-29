@@ -2,101 +2,140 @@
 
 ## CLI Commands
 
-### `hotspots analyze <path>`
+### `hotspots analyze [path]`
 
-Core analysis command. Scans source files, computes metrics, scores functions.
+Core analysis command. Scans source files, computes metrics, scores functions. Also the
+entry point for ownership risk, snapshot pruning, config inspection, and the agent
+contract — former standalone subcommands (`coordinate`, `prune`, `config`, `agent`) that are
+now flags here instead; see their own subsections below.
 
 ```
-hotspots analyze <PATH> [OPTIONS]
+hotspots analyze [PATH] [OPTIONS]
 ```
+
+`PATH` defaults to `.`. There is no `--mode` flag — every run does the full analysis that
+used to be `--mode snapshot` (the only mode that survived #375's removal of `--mode delta`).
 
 | Flag | Default | Description |
 |---|---|---|
-| `--format` | `text` | `text`, `json`, `jsonl`, `html`, `sarif`, `csv`, `xlsx`, `llm-context` |
-| `--mode` | — | `snapshot`, `delta`, `models` |
+| `--format` | `text` | `text`, `json`, `html`, `sarif` |
 | `--top N` | none | Show top N functions by LRS |
 | `--min-lrs F` | `0.0` | Filter functions below this LRS |
 | `--config PATH` | auto | Path to config file |
 | `--output PATH` | `.hotspots/report.html` | Output file (HTML/SARIF) |
-| `--explain` | off | Per-function risk breakdown + phrase-table explanations for CRITICAL/HIGH when a trained ranker is active (snapshot+text only) |
-| `--explain-patterns` | off | Show pattern trigger conditions |
-| `--level` | — | `file` or `module` aggregate view (snapshot+text only) |
-| `--policy` | off | Evaluate policies; exit 1 on blocking violations (delta only) |
+| `--html-output PATH` | — | Also write the HTML report from the same analysis (with a non-html `--format`). Saves running a second full analysis when you want JSON and HTML for one commit; on large repos that second pass is roughly as costly as the first |
+| `--source-url URL` | — | URL of the written analysis post to link from the HTML report (HTML format only) |
+| `--explain` | off | Per-function risk breakdown + phrase-table explanations for CRITICAL/HIGH when a trained ranker is active (text format only) |
+| `--level` | — | `file` aggregate view (ranked file risk table) (text format only) |
 | `--force` | off | Overwrite existing snapshot |
-| `--no-persist` | off | Skip writing snapshot to disk |
-| `--touch-mode` | `auto` | `auto`, `per-function`, `file`, `hybrid[:N]` (default N=5), or `none` — see below |
-| `--per-function-touches` | off | **Deprecated**, use `--touch-mode per-function`. Use `git log -L` for precise touch counts (slow cold start) |
-| `--no-per-function-touches` | off | **Deprecated**, use `--touch-mode file`. Force file-level touch batching |
-| `--skip-touch-metrics` | off | **Deprecated**, use `--touch-mode none`. Skip all git log I/O (touch counts reported as 0) |
-| `--hybrid-touches N` | — | **Deprecated**, use `--touch-mode hybrid:N`. File-level first, per-function for files with touch_count_30d >= N |
-| `--all-functions` | off | Output flat array instead of triage buckets (snapshot JSON only) |
-| `--include-models` | off | Add model risk map to JSON/HTML (snapshot only) |
-| `--callgraph-skip-above N` | 50000 | Skip betweenness centrality if call graph > N edges |
-| `--skip-gate` | off | Disable suppression gate P@10 check |
-| — | — | Suppression gate verdicts are smoothed: `Suppressed` is only reported after 3 consecutive raw `Suppressed` readings across runs, tracked in `.hotspots/gate_history.json` |
+| `--no-persist` | off | Skip writing snapshot to disk (persisted by default) |
+| `--all-functions` | off | Output flat array instead of triage buckets (JSON format only) |
+| `--axes` | off | Print three independent ranked sections — Risk, Coupling, Ownership — instead of a single merged list. Files may appear in more than one section; overlap is not deduplicated. `--top` controls section size |
 | `--cold-start` | off | Gini/label-density-gated ranking with no trained ranker required — see [Cold-Start Ranking](#cold-start-ranking) |
-| `-j N` / `--jobs N` | CPU count | Parallel worker threads |
+
+**Ownership risk** (was `hotspots coordinate`; see below):
+
+| Flag | Description |
+|---|---|
+| `--files <FILES>` | Comma-separated file paths to report ownership risk for, instead of analyzing |
+| `--diff` | Derive that file set from a unified diff read on stdin |
+| `--staged` | Derive that file set from `git diff --cached --name-only` |
+| `--ownership` | Report ownership risk; defaults to `--staged` when no other selector is given |
+
+**Snapshot maintenance** (was `hotspots prune`; see below):
+
+| Flag | Description |
+|---|---|
+| `--prune` | Run pruning instead of analyzing |
+| `--unreachable` | With `--prune`: remove unreachable snapshots |
+| `--older-than DAYS` | With `--prune --unreachable`: only remove ones older than this |
+| `--compact LEVEL` | With `--prune`: compact retained history to level `0`/`1`/`2` |
+| `--dry-run` | With `--prune`: report what would change without modifying anything |
+
+**Config inspection** (was `hotspots config`; see below):
+
+| Flag | Description |
+|---|---|
+| `--show-config` | Print the resolved configuration instead of analyzing |
+| `--validate-config` | Validate the config file instead of analyzing (exit 1 on failure) |
+
+**Agent contract** (was `hotspots agent`; see below):
+
+| Flag | Description |
+|---|---|
+| `--help-agent [analyze\|diff]` | Print the machine-readable agent contract instead of analyzing |
 
 **Notes:**
 - `--explain` and `--level` are mutually exclusive
 - `--force` and `--no-persist` are mutually exclusive
-- Snapshot mode text output requires `--explain` or `--level`
-- SARIF requires `--mode snapshot`; HTML requires `--mode snapshot` or `--mode delta`
-- `--policy` requires `--mode delta`
-- `--cold-start` is not compatible with `--mode` — it bypasses the trained-ranker/snapshot pipeline entirely
-- `--touch-mode` conflicts with each of the four deprecated flags above; the deprecated flags still work on their own (each prints a one-line warning to stderr) and remain mutually compatible with each other, resolved with the same precedence as before
-- `--format csv`/`--format xlsx`/`--format llm-context` require `--mode snapshot`
+- Text format requires `--explain` or `--level`
+- `--cold-start`, `--axes`, `--prune`, `--show-config`/`--validate-config`, `--help-agent`, and
+  the ownership-risk flags (`--files`/`--diff`/`--staged`/`--ownership`) are all mutually
+  exclusive with each other and with a plain analysis
+- `--unreachable`/`--older-than`/`--compact`/`--dry-run` require `--prune`; `--older-than`
+  additionally requires `--unreachable`
+- `analyze` has no policy-evaluation mode; use `hotspots diff --policy` for comparing two states
+  — it has auto base-ref detection, `--scope-to-diff`, and `--explain`
 
-#### `--format csv` / `--format xlsx`
+Three environment variables replace flags that used to configure parallelism and
+diagnostics directly — see [Environment variables](#environment-variables):
+`HOTSPOTS_JOBS` (worker threads, was `-j`/`--jobs`), `HOTSPOTS_SKIP_TOUCH_METRICS` (was
+`--skip-touch-metrics`), and `HOTSPOTS_SKIP_GATE` (was `--skip-gate`).
 
-A file-level triage/planning view for spreadsheet workflows — a tech lead or EM doing triage, ownership handoff, or sprint planning, not a raw per-function data dump (`--format json --all-functions`) or an in-IDE fix workflow (text/HTML). One row per file, always the full file list (ignores `--top`), with the risk band, quadrant, the file's highest-risk function and its line, ownership `newcomer_rate`, function/critical counts, LOC, and subsystem.
+### `hotspots diff [base] [head]`
 
-Coupling (`directed_coupling`) is not in the main table — only a minority of files have any coupling relationship, so folding it in would leave most rows reading "n/a" on that column. `--format xlsx` is a real multi-sheet workbook: "Files" (the main table) plus a "Coupling" sheet (files with a real `directed_coupling` value only). `--format csv` is single-file/single-table only — CSV has no notion of multiple tables, so coupling isn't included; use `--format xlsx` for coupling data. `--format xlsx` always writes to a file (`--output`, or `.hotspots/report.xlsx` by default); `--format csv` prints to stdout without `--output`.
-
-Missing axis values (a file excluded from an axis, not a measured zero) are written as the literal string `n/a`, never a blank cell.
-
-#### `--format llm-context`
-
-A bounded, prompt-ready JSON projection of the highest-risk functions, meant to be inserted directly into a hosted coding model's context before it reasons about the repo — e.g. "these functions have elevated defect-risk due to churn/complexity/history." Each entry has `file`, `function`, `line`, `band`, `risk_score`, and an optional `explanation` string.
-
-Bounded by `--top` (default 20) so it can be dropped into a prompt without exceeding a token budget — unlike `--format csv`/`--format xlsx`, which always emit the full file list. `explanation` is populated from the same phrase table as `--explain` (pass `--explain` alongside `--format llm-context` to populate it); it is omitted when `--explain` was not passed or no trained ranker was active for this repo. Prints to stdout, or writes to `--output` if given.
-
-#### `--touch-mode`
-
-Controls how touch metrics (git churn/recency) are computed:
-
-| Value | Behavior |
-|---|---|
-| `auto` (default) | Use the resolved config's `per_function_touches`/`hybrid_touch_threshold`, falling back to `hybrid:5` |
-| `per-function` | `git log -L` per function — accurate, but O(functions) cold-start git calls, cached in `.hotspots/touch-cache.json.zst` |
-| `file` | File-level batching — fast, one `git log` call per unique file |
-| `hybrid` / `hybrid:N` | File-level first; per-function only for files with `touch_count_30d >= N` (N defaults to 5) |
-| `none` | Skip touch metrics, directed coupling, and burst_score entirely — no git log calls at all |
-
-`--per-function-touches`, `--no-per-function-touches`, `--skip-touch-metrics`, and `--hybrid-touches` are deprecated aliases for `per-function`, `file`, `none`, and `hybrid:N` respectively. They still work but print a deprecation warning; use `--touch-mode` in new scripts and CI configs.
-
-### `hotspots diff <base> <head>`
-
-Compare snapshots between any two git refs. Both must have existing snapshots.
+Compare snapshots between any two git refs. Both must have existing snapshots (or pass
+`--auto-analyze` to generate them). This is the "review my PR" entry point: run `hotspots diff`
+with no args inside a branch to compare `HEAD` against the auto-detected merge-base.
 
 ```
-hotspots diff <BASE> <HEAD> [OPTIONS]
+hotspots diff [BASE] [HEAD] [OPTIONS]
 ```
 
-Accepts: branch names, tags, full/short SHAs, `HEAD~N` relative refs.
+Accepts: branch names, tags, full/short SHAs, `HEAD~N` relative refs. `head` defaults to `HEAD`.
+`base` defaults to the auto-detected merge-base against the repo's default branch
+(`main`/`master`/`develop`/`trunk`, checked both locally and as `origin/<branch>`) — pass it
+explicitly if auto-detection picks the wrong branch or fails.
 
 | Flag | Description |
 |---|---|
-| `--format` | `text` (default), `json`, `jsonl`, `html` |
+| `--format` | `text` (default), `json`, `html` |
 | `--output PATH` | Write output to file |
-| `--policy` | Evaluate policies; exit 1 on blocking violations |
-| `--top N` | Limit to N changed functions by \|ΔLRS\| |
+| `--policy` | Evaluate policies; exit 1 on blocking violations, exit 4 on a tool error (see [Exit codes](#exit-codes)) |
+| `--top N` | Limit to N `new`/`modified` functions by LRS (new) / \|ΔLRS\| (modified); `deleted` functions never count toward N (see below) |
 | `--config PATH` | Config file |
 | `--auto-analyze` | Generate missing snapshots via git worktrees |
+| `--scope-to-diff` | With `--auto-analyze`, only analyze files the diff touches (see below) |
+| `--explain` | Print a one-line factor breakdown under each changed function |
 
 Exit codes: 0 = success, 1 = policy failure, 2 = auto-analysis failed, 3 = snapshot missing.
 
 `--top` applies after policy evaluation — violations outside the top N are still detected.
+`deleted`-status functions are excluded from the `--top N` cutoff entirely rather than ranked
+alongside `new` by absolute LRS — research found that including them diluted recall of real
+regressions in the truncated view.
+
+#### `--scope-to-diff`
+
+On a large repo, `--auto-analyze` without this flag walks and parses every file in the repo to
+build a missing snapshot, even for a small PR. `--scope-to-diff` restricts that walk to just the
+files the `base..head` diff touches, benchmarked at roughly 50-70x less memory and wall-clock time
+on a 49-file PR against a large repo (full-repo: ~33GB peak RSS / 230-700s; scoped to the changed
+files: <1GB / ~10s).
+
+This is **opt-in, not the `--auto-analyze` default**, because it has not yet been verified to
+always produce identical function-level results to a full-repo snapshot — cross-file effects from
+files outside the scoped set (e.g. via the call graph) are not accounted for. Use it when you want
+the speed and are comparing against a report that's scoped to the PR's own changed functions
+anyway; fall back to a full `--auto-analyze` run (no `--scope-to-diff`) if you need the full-repo
+picture or hit a discrepancy.
+
+#### `--explain`
+
+Prints a one-line factor breakdown under each changed function naming which raw metric drove the
+score change (e.g. "driven mainly by +4 cyclomatic complexity and +2 nesting depth"), computed
+directly from the before/after delta — unlike snapshot mode's `--explain`, this needs no
+repo-wide percentile computation, so it works without a full-repo pass.
 
 ### `hotspots train [PATH]`
 
@@ -110,7 +149,10 @@ linear. See [`docs/USAGE.md`](USAGE.md#ridge-vs-randomforest-automatic-model-cla
 for the full verdict table. This selection is automatic; there is no flag to force one
 model class over the other.
 
-Before training, the command prints an estimate and (for repos with > 1,000 functions) prompts for confirmation:
+Before training, the command always runs the pre-flight screen (there is no `--screen` flag
+to gate it — it aborts with `SKIP_FT` when the mean hotspots score is too flat to be worth
+training on), then prints an estimate and (for repos with > 1,000 functions) prompts for
+confirmation:
 
 ```
 hotspots train: 12914 functions · 200 trees · 365 days of git history (file-level labels) · estimated ~4m 30s
@@ -129,17 +171,20 @@ Model class: Ridge (regime=LINEAR, Δρ=+0.03) — RandomForest training skipped
 Trained: 0 trees × depth 0 | 874 samples | elapsed 2s
 ```
 
+Training always ends with a Precision@K report (there is no `--eval` flag to gate it either).
+
 | Flag | Default | Description |
 |---|---|---|
 | `--blame` | off | Blame-based function-level labels (slower, more precise) |
 | `--label-window DAYS` | `365` | Days of history to scan |
-| `--n-estimators N` | `200` | Trees in RandomForest (ignored if the screener selects Ridge) |
-| `--max-depth N` | `6` | Maximum tree depth (ignored if the screener selects Ridge) |
+| `--label-before DATE` | — | Upper bound for the label window (ISO date, e.g. `2025-01-01`). Only fix commits before this date are used as training labels — useful for matching a specific benchmark label window exactly |
 | `--output PATH` | `.hotspots/ranker.json` | Model output path |
-| `--eval` | off | Print Precision@K table after training |
-| `--screen` | off | Pre-flight check; aborts when mean hotspots score is too flat |
 | `--yes` / `-y` | off | Skip confirmation prompt (CI / non-interactive) |
-| `--quiet` / `-q` | off | Suppress per-tree progress lines; estimate and completion still shown |
+
+There is no `--n-estimators`/`--max-depth` (tree count and depth use `TrainConfig`'s fixed
+defaults — 200 trees, depth 6 — ignored if the screener selects Ridge anyway) and no
+`--quiet` (per-tree progress lines are shown when stderr is a terminal and suppressed
+otherwise, the same convention `analyze` already uses for its own progress output).
 
 Requires: ≥ 50 functions in snapshot, ≥ 5 positive and ≥ 10 negative labels. Fix keywords: `fix:`, `bug`, `patch`, `hotfix`, `regression`, `defect`.
 
@@ -151,14 +196,15 @@ The trained model (`model_version 6`) uses 9 features: `lrs`, `cc`, `nd`, `loc`,
 hotspots: using trained ranker (model class: Ridge)
 ```
 
-Once a model is trained, `hotspots analyze . --mode snapshot --explain` adds a `✦` phrase line below each CRITICAL/HIGH function — e.g. `✦ Churns heavily and is load-bearing.` — derived from which features rank in the top 20th percentile for that repo. No `✦` lines appear without a trained ranker.
+Once a model is trained, `hotspots analyze . --explain` adds a `✦` phrase line below each CRITICAL/HIGH function — e.g. `✦ Churns heavily and is load-bearing.` — derived from which features rank in the top 20th percentile for that repo. No `✦` lines appear without a trained ranker.
 
 ### Cold-Start Ranking
 
 `hotspots analyze <PATH> --cold-start` produces a ranking without a trained ranker and
 without the label thresholds `hotspots train` requires (≥ 50 functions, ≥ 5 positive / ≥
 10 negative labels). It skips the trained-ranker lookup and snapshot pipeline entirely —
-`--mode` cannot be combined with it.
+mutually exclusive with `--axes` and with every other absorbed-subcommand flag
+(`--prune`, `--show-config`/`--validate-config`, `--help-agent`, the ownership-risk flags).
 
 ```
 hotspots analyze . --cold-start
@@ -205,106 +251,153 @@ The 0.55 and 0.60 constants themselves are unchanged; the dead zone only shrinks
 }
 ```
 
-### `hotspots estimate <path>`
+### `hotspots analyze` — ownership risk
 
-Projects `analyze --touch-mode per-function`'s wall-clock cost before running it, so callers can pick a touch mode instead of guessing from repo size (`size_kb` is a weak proxy — see the runtime-prediction spike this command is based on).
-
-```
-hotspots estimate <PATH> [--format text|json] [--config PATH] [--budget-seconds N] [--tier1-timeout-seconds N]
-```
-
-Two tiers:
-- **Tier 0** (near-instant, no parsing): file discovery + a raw line count per file, always completes fast.
-- **Tier 1** (the real `--touch-mode none` structural pass — parsing, CFG, call graph, but zero git-log calls): gives the real per-language function count. Runs on a background thread with a `--tier1-timeout-seconds` budget (default 30s) so Tier 0's report is never blocked by a repo where even Tier 1 is slow.
-
-Per-language ms/function calibration is seeded from a 9-repo, 6-language spike (directional, not a fitted regression). `--budget-seconds` compares the projection against a caller-supplied wall-clock budget and recommends `per-function`, `hybrid`, or `file`.
-
-### `hotspots coordinate [PATH]`
-
-Reports ownership risk for a set of files before work starts. Needs only git history (no snapshot or AST analysis) and prints JSON. See
-[USAGE.md](USAGE.md#hotspots-coordinate) for a longer walkthrough.
+Was the standalone `hotspots coordinate` command; now flags on `analyze`. Reports ownership
+risk for a set of files before work starts. Needs only git history (no snapshot or AST
+analysis) and prints JSON. See [USAGE.md](USAGE.md#hotspots-analyze--ownership-risk) for a
+longer walkthrough.
 
 ```
-hotspots coordinate [PATH] (--files a.rs,b.rs | --diff | --staged)
+hotspots analyze [PATH] (--files a.rs,b.rs | --diff | --staged | --ownership)
 ```
 
 | Flag | Description |
 |---|---|
-| `--files <FILES>` | Comma-separated file paths to analyze |
+| `--files <FILES>` | Comma-separated file paths to report ownership risk for |
 | `--diff` | Derive the file set from a unified diff read on stdin |
 | `--staged` | Derive the file set from `git diff --cached --name-only` |
+| `--ownership` | Report ownership risk; defaults to `--staged` when no other selector is given |
 
-JSON output only today. `PATH` defaults to `.`.
+JSON output only today. `PATH` defaults to `.`. `--files`/`--diff`/`--staged` are mutually
+exclusive with each other.
 
-Output is the master-schema envelope's `coordinate` section (`schema_version: 5`):
-- `ownership`: per-file `author_count`, `author_entropy`, `newcomer_rate`, and `knowledge_mode` (`"concentrated"` for narrow ownership: at most 3 authors and normalized entropy below 0.5; otherwise `null`).
+Output is the master-schema envelope's `coordinate` section (`schema_version: 6`):
+- `ownership`: per-file `author_count`, `author_entropy`, `newcomer_rate`, `knowledge_mode` (`"concentrated"` for narrow ownership: at most 3 authors and normalized entropy below 0.5; otherwise `null`), `ownership_risk` (normalized author entropy, 0 to 1, higher = more diffuse; `null` with fewer than two authors) and `ownership_risk_band` (`"low"` below 0.754, `"medium"` below 0.907, else `"high"`; the cutoffs are terciles from our evaluation; [evidence and limits](https://github.com/Stephen-Collins-tech/hotspots-public-research/blob/main/docs/findings/ownership-risk-bands.md)).
 
 There is no `recommendation` field, and no `within_set`/`hidden_dependencies` coupling
 facts either — both removed in hotspots 2.0 for lack of validated evidence. See
-[USAGE.md](USAGE.md#hotspots-coordinate) for the full rationale and an example walkthrough.
+[USAGE.md](USAGE.md#hotspots-analyze--ownership-risk) for the full rationale and an example
+walkthrough.
 
-### `hotspots prune`
+### `hotspots analyze --prune`
 
-Remove unreachable snapshots (after force-push or branch deletion).
-
-```
-hotspots prune --unreachable [--older-than DAYS] [--dry-run]
-```
-
-`--unreachable` is required. Only prunes snapshots unreachable from `refs/heads/*`, `refs/tags/*`, or `refs/remotes/*`.
-
-### `hotspots compact`
-
-Set compaction level for snapshot storage.
+Was the standalone `hotspots prune` command; now a flag on `analyze`. Reduces the disk
+space used by the `.hotspots/` snapshot history. Requires `--prune`, plus at least one of
+`--unreachable`/`--compact`:
 
 ```
-hotspots compact --level 0
+hotspots analyze --prune --unreachable [--older-than DAYS] [--dry-run]
+hotspots analyze --prune --compact LEVEL [--dry-run]
 ```
 
-Level 0 = full snapshots (current). Levels 1–2 are not yet implemented.
+| Flag | Description |
+|---|---|
+| `--prune` | Run pruning instead of analyzing |
+| `--unreachable` | Remove snapshots whose commit is no longer reachable from `refs/heads/*`, `refs/tags/*` or `refs/remotes/*` (after a force-push or branch deletion), and snapshots that reference a commit no longer in git history |
+| `--older-than DAYS` | With `--unreachable`: only remove unreachable snapshots older than this many days |
+| `--compact LEVEL` | Compact the retained history: `0` keeps full snapshots (the default, and the way to undo a compaction setting), `1` stores intermediate snapshots as deltas against their parent, `2` drops snapshots in which no function changed band |
+| `--dry-run` | Report what would change without modifying any files |
 
-### `hotspots trends [PATH]`
+**Why it exists.** Every `analyze` run writes a snapshot by default, so history grows with
+every commit analyzed. `--prune` is the cleanup for that growth.
 
-Analyze complexity trends across snapshot history.
+**When to use it.** Run `--unreachable --dry-run` after force-pushes or deleting branches;
+run `--compact 1` on a long-lived repo whose `.hotspots/` directory has grown large. Level 2
+loses per-commit detail, so use it only when you need band-change history rather than every
+score.
 
-```
-hotspots trends . [--window N] [--top K] [--format text|json|html]
-```
+**Reading the output.** It prints the number of snapshots pruned or converted and, for
+compaction, the storage saved. `--dry-run` prints the same numbers without changing anything.
 
-| Flag | Default | Description |
-|---|---|---|
-| `--window N` | `10` | Number of snapshots to analyze |
-| `--top K` | `5` | Top K functions to track |
-| `--format` | `json` | Output format |
+### `hotspots analyze --show-config`/`--validate-config`
 
-Reports: risk velocities (LRS change per snapshot), hotspot stability (consistent top-K), refactor effectiveness (sustained LRS reduction).
-
-### `hotspots config`
+Was the standalone `hotspots config` command; now flags on `analyze`.
 
 ```bash
-hotspots config show              # show resolved config (merged defaults + file)
-hotspots config show --path FILE  # show specific file
-hotspots config validate          # validate auto-discovered config (exit 1 on failure)
-hotspots config validate --path FILE
+hotspots analyze --show-config                    # show resolved config (merged defaults + file)
+hotspots analyze --show-config --config FILE      # show a specific file
+hotspots analyze --validate-config                # validate auto-discovered config (exit 1 on failure)
+hotspots analyze --validate-config --config FILE
 ```
 
-### `hotspots init`
+`--show-config`'s output also includes a line reporting whether telemetry is currently
+enabled (see [Telemetry](TELEMETRY.md)).
+
+### `hotspots analyze --help-agent [analyze|diff]`
+
+Was the standalone `hotspots agent` command; now a flag on `analyze`.
 
 ```bash
-hotspots init --hooks   # print pre-commit and CI hook templates to stdout
+hotspots analyze --help-agent             # full contract (analyze + diff)
+hotspots analyze --help-agent=analyze     # scoped to analyze
+hotspots analyze --help-agent=diff        # scoped to diff
 ```
 
-### `hotspots upgrade`
+Prints a dense, machine-readable contract for a coding agent driving this CLI: an execution
+contract (always `--format json`, no interactive prompts except `train`'s), a command/schema
+map (flag names and JSON shape), exit-code semantics, and guardrails against common mistakes.
+Plain text to stdout — this flag's own output is the documentation, not data meant to be
+parsed. No `--format` flag.
 
-```bash
-hotspots upgrade
+### Progress output
+
+All progress goes to stderr, so stdout stays clean for `--format json`. In a terminal you get a
+live bar. When stderr is not a terminal (CI, a redirected log), `analyze` prints labelled lines
+instead, so a long run shows which phase it is in:
+
+```
+Analyzing: 3630/3630 files [done in 1s]
+hotspots: reading git history (churn) (1s elapsed)
+hotspots: building call graph (32s elapsed)
+hotspots: reading touch history, burst score and scoring functions (34s elapsed)
 ```
 
-Checks the latest GitHub release against the running version and prints the matching install
-command (`cargo install`, `npm install -g`, or `brew upgrade`) if one is newer — reports only,
-never replaces the binary. Every other command also does this check passively (a one-line
-stderr notice), cached at `~/.hotspots/update_check.json`, re-queried at most once every 24
-hours.
+While files are being analysed, a line with the count, elapsed time and an estimated time
+remaining is printed every 30 seconds, even if no file finished in that interval.
+
+### Files in unsupported languages
+
+`analyze` only reads the languages it supports. Source files it recognises but does not analyze
+(Kotlin, Swift, Ruby, Scala, Dart, Lua, Objective-C, CUDA) are counted, and one
+line on stderr says so at the end of the run:
+
+```
+Not analyzed: 622 source file(s) in unsupported languages (515 .rb, 103 .kt, 2 .swift, 1 .cu, 1 .lua). Results cover only the supported languages; see docs/REFERENCE.md.
+```
+
+Read it before trusting a ranking on a mixed-language repo: the ranking covers only the languages
+that were analyzed. Files excluded by your `include`/`exclude` config are not counted, and the
+line is omitted when nothing was left out. It goes to stderr, so JSON on stdout is unchanged.
+
+### Files skipped automatically
+
+Some files in a supported language are skipped before parsing, each with one `warning: skipping ...` line
+on stderr (JSON on stdout is unchanged). Skipping them keeps one pathological file from dominating a ranking
+or aborting the whole run.
+
+- **Generated or minified code.** A file whose first 2 KB contains `@generated`, `Autogenerated by`, or
+  `Code generated ... DO NOT EDIT`; a file with three or more lines longer than 1,000 characters; a file
+  larger than 4 MiB; and paths under `vendor/`, `third_party/` and similar vendored-code directories.
+- **Very deeply nested code.** A Rust, TypeScript/JavaScript (including Vue and Astro) or Go file whose
+  bracket nesting is deeper than 1,000 (Rust), 1,500 (TypeScript/JavaScript) or 5,000 (Go) levels. Those
+  parsers recurse and can overflow the thread stack, which aborts the process and loses the whole run. Real
+  hand-written code is nowhere near these depths; a generated fixture can be. This is a safeguard, not a
+  complete fix: a single expression with tens of thousands of operators and no brackets can still overflow.
+- **Qt translation files.** A `.ts` file that begins with an XML declaration, `<!DOCTYPE TS>` or a `<TS ...>` root element is a Qt
+  Linguist translation catalog, not TypeScript. Projects such as Bitcoin Core keep dozens of them.
+- **Flow-annotated JavaScript, mostly parsed.** A `.js` file with an `@flow` pragma is first parsed as
+  JavaScript. If that fails it is retried as TypeScript, then with Flow-only syntax rewritten to
+  same-length TypeScript (nullable `?T`, `{| |}` exact objects, `opaque type`, `import typeof`, `%checks`,
+  variance sigils, `component Name(...)` declarations), and finally with object-type spreads and the
+  inexact `...` marker removed. Only files that fail plain parsing are rewritten, and line numbers are
+  unchanged. Some Flow syntax is still unsupported (`component(...)` and `interface {}` types, `match`
+  expressions, `declare` forms), and such a file is skipped with a `Failed to parse source file` warning.
+  On React Native, parse failures fell from 1,224 files to 141, of which 46 are `flow-typed` declaration
+  files that contain no functions.
+
+If a file you care about is skipped, the warning says why. Other languages' parsers do not need a nesting
+limit.
 
 ### Global flags
 
@@ -317,17 +410,31 @@ hotspots --version
 
 - `NO_COLOR` — disable ANSI colors in text output
 - `GIT_DIR`, `GIT_WORK_TREE` — override git repository location
-- `GITHUB_EVENT_NAME=pull_request` — triggers merge-base comparison in delta mode
+- `GITHUB_EVENT_NAME=pull_request` — triggers PR-context detection (affects whether `analyze`
+  persists a snapshot by default)
 - `CI_MERGE_REQUEST_IID` (GitLab), `CIRCLE_PULL_REQUEST` (CircleCI), `TRAVIS_PULL_REQUEST` (Travis) — same effect
+- `HOTSPOTS_JOBS=N` — parallel worker threads for `analyze` (was `-j`/`--jobs`; default: CPU count)
+- `HOTSPOTS_SKIP_TOUCH_METRICS` — set (to any value) to skip all git log I/O in `analyze`:
+  touch counts, churn, recency, directed coupling and burst score are omitted. For
+  benchmarking or very large repos (was `--skip-touch-metrics`)
+- `HOTSPOTS_SKIP_GATE` — set (to any value) to disable `analyze`'s suppression gate P@10
+  check (was `--skip-gate`)
+- `HOTSPOTS_TELEMETRY=on` — opt in to anonymous usage pings, off by default; see
+  [Telemetry](TELEMETRY.md) (was `hotspots telemetry enable`/`disable`)
 
 ### Exit codes
 
 | Code | Meaning |
 |---|---|
 | 0 | Success (or warnings only) |
-| 1 | Error or blocking policy failure |
+| 1 | Blocking policy failure (`--policy`) |
 | 2 | Auto-analysis failed (`hotspots diff --auto-analyze` only) |
 | 3 | Snapshot missing (`hotspots diff` only) |
+| 4 | Tool error in `hotspots diff` other than a policy violation (e.g. bad ref, config load failure) |
+
+`hotspots analyze` (non-diff) still reports any error on exit 1; the 1 vs. 4 split above is
+specific to `diff`, since that's the command CI gates on and where conflating "the code has a
+real policy violation" with "the tool itself failed to run" is most costly.
 
 ---
 
@@ -348,7 +455,7 @@ Distinct functions called from within this function. Each call segment in a chai
 Count of early returns, throws, breaks, and continues (excluding the final tail return). Scattered exits make control flow hard to trace and postconditions hard to reason about.
 
 **LOC — Lines of Code**
-Physical line count. Used for pattern detection only, not the LRS score.
+Physical line count. Reported for context only; it is not part of the LRS score.
 
 ### LRS formula
 
@@ -366,6 +473,10 @@ Logarithmic scaling for CC and FO: going from CC 1→4 matters more than CC 40�
 **Theoretical range:** 1.0 (trivial) to 20.2 (all four at cap).
 
 **Weight rationale:** CC (1.0) = primary defect correlate; ND (0.8) = captures complexity CC can miss; NS (0.7) = implicit exit conditions; FO (0.6) = external coupling weighted lower.
+
+These weights, and every other formula in this document, come from evaluation against real repo
+history rather than intuition — see the [hotspots-public-research findings index](https://github.com/Stephen-Collins-tech/hotspots-public-research/blob/main/docs/findings/README.md)
+for the methodology and results, including signals that were tested and rejected.
 
 ### Risk bands
 
@@ -386,54 +497,63 @@ matters when diffing output commit-to-commit or gating CI on it:
 | Field | Category | Behavior |
 |---|---|---|
 | `lrs` | Absolute | Depends only on that function's own metrics (`cc`, `nd`, `fo`, `ns`). Unchanged unless the function itself changes. |
-| `activity_risk` | Absolute | Extends `lrs` with that function's own git/call-graph signals. Unchanged unless the function or its direct callers/history change. |
-| `band` (risk band) | Absolute | A fixed threshold on `lrs`/`activity_risk` (see Risk bands above). Moves only when the function's own score crosses a threshold. |
-| `percentile` | Population-relative | A rank against every other function in the current run. Can change when unrelated functions elsewhere in the repo are added, removed, or change score — even if this function is untouched. |
-| `driver` / `driver_detail` | Population-relative | Computed from percentile thresholds (default P75, see Driver labels below). Can flip for the same reason as `percentile`. |
-| `quadrant` | Population-relative | Depends on population-relative activity thresholds (median/P75, see Quadrant assignment below) as well as `band`. Can flip even when the function's own `lrs`/`activity_risk`/`band` are unchanged. |
+| `activity_risk` | Absolute | `lrs` plus its file's git signals on a fixed scale (see Activity Risk below). Does not depend on any other function. Changes when the function, or any commit touching its file, changes. |
+| `band` (risk band) | Absolute | A fixed threshold on `lrs` (see Risk bands above). Moves only when the function's own score crosses a threshold. |
+| `tier` | Population-relative | `active` when the file's touch count is above the repo median or it changed in the last 30 days. The median moves with the rest of the repo, so a function can flip tier even if its own file did not change. |
 
 **Implication for CI gates:** if you want a gate that only fires when a function's
 *own* risk changed — not when the rest of the repo's distribution shifted — key it on
-`lrs`, `activity_risk`, and `band`. Gates keyed on `percentile`, `driver`, or
-`quadrant` can trip on a commit that didn't touch the flagged function at all, because
+`lrs`, `activity_risk`, and `band`. Gates keyed on
+`tier` can trip on a commit that didn't touch the flagged function at all, because
 those labels are recomputed relative to the whole population on every run.
 
 No output field is renamed or restructured by this distinction — it is purely
-documentation of behavior that already exists in `compute_percentiles`,
-`populate_driver_labels`, and `compute_quadrants` (`hotspots-core/src/snapshot.rs`).
+documentation of behavior that already exists in `compute_percentiles`
+and `compute_tiers` (`hotspots-core/src/snapshot.rs`).
 
 ### Activity Risk Score (snapshot mode)
 
-Extends LRS with git history and call graph signals:
+_Evidence and limits: [activity risk formula](https://github.com/Stephen-Collins-tech/hotspots-public-research/blob/main/docs/findings/activity-risk-formula.md)._
 
+Combines LRS with the file's git history into one absolute score. Each term is scaled
+to [0, 1] on a fixed scale, so no term swamps the others and the score never depends on
+the rest of the repo:
 ```
-Activity Risk = LRS
-  + (lines_added + lines_deleted) / 100 × 0.5   # churn
-  + min(touch_count / 10, 5.0) × 0.3             # touch frequency (see note below on the window)
-  + max(0, 5.0 − days_since_last_change / 7) × 0.2  # recency
+Activity Risk = LRS / 20.2
+  + min(log2(1 + lines_added_and_deleted) / 14, 1)   # churn (180-day window)
+  + min(touch_count / 50, 1)                          # touch frequency (365-day window)
+  + max(0, 1 − days_since_last_change / 35)           # recency
 ```
+The scale constants are fixed in the code (`hotspots-core/src/scoring.rs`) and are not
+configurable. The range is roughly 0 to 4; a missing signal contributes 0, so with no
+git data Activity Risk is just `LRS / 20.2`. `risk_factors` in the JSON output breaks the
+score into `{complexity, churn, touch, recency}`.
 
-`fan_in`, `scc` (cyclic dependency), `dependency_depth`, `burst`, and `neighbor_churn` do
-not contribute to the live Activity Risk / composite score, and — as of hotspots 2.0 —
-none of them have a corresponding field on `RiskFactors` either (the struct now has
-exactly `{complexity, churn, activity, recency}`). `fan_in`/`scc` were dropped because in our
-evaluation (17 repos, pre-registered gate) fan_in had a 4% Shapley share of rho and scc 1%,
-both non-inferior to drop within a pre-registered margin; `depth` because in a scoped 6-repo
-evaluation its Shapley share was -2.1% on average and sign-inconsistent across repos; and
-`burst` because `burst_score` is a full-history, effectively monotonic non-decreasing
-value — folding it into the live score made Activity Risk a one-way ratchet. `neighbor_churn` was removed
-once hotspots 2.0 adopted a stricter "only fields proven to work" bar: its only citation
-was a general consistency argument, never an independent finding of its own, unlike
-`complexity`/`activity`/`recency` (which our evaluation does support) or `churn` (no
-non-inferiority result *against* it, so it stayed).
+**What is and isn't validated.** Our evaluation found that git activity (how often and how
+recently a file changes) carries most of the signal, and that call-graph and dependency-depth
+terms add none, which is why only activity terms remain. The fixed scales (20.2, 14, 50, 35)
+and the equal weighting of the four terms are design choices that keep the score bounded and
+comparable across repos. A small end-to-end comparison found the combined formula no worse than the previous one and modestly better, so treat it as a reasonable default rather than a precisely validated optimum.
 
-The underlying raw values these dropped terms were computed from are still
-computed/stored where another consumer needs them: `fan_in` and `pagerank` on
-`callgraph` (trainer feature, `--axes coupling`/centrality), `scc_size`/`is_entrypoint`
-on `callgraph` (pattern detectors), `callgraph.neighbor_churn` (same pattern detectors —
-`neighbor_risk`/`middle_man`), and `burst_score` at the function level (`trainer`'s
-cold-start features). `dependency_depth` was removed outright — it had no other
-consumer.
+**How to read it, and why you can't "fix" it.** Activity Risk estimates where attention is
+likely to be needed next, not how good the code is. It is built from how recently and how
+often a file has changed, so working on a file raises it for every function in that file
+(churn, touch and recency are file-level), including functions you did not edit. A fix
+therefore cannot lower it directly; it decays on its own as the file goes quiet (recency
+over about 35 days, churn over 180 days, touch over 365 days). On a feature branch,
+recency is measured from before the branch diverged, so your own edits do not reset it.
+The part a developer can change and see improve is LRS and its band, so use LRS for "did
+this refactor help" and Activity Risk for "where should I look first". Within each triage
+bucket, functions are sorted by Activity Risk, so editing one function can reorder its
+file's other functions in that list.
+
+Only the four terms above feed the score. Fan-in, cyclic dependency, dependency depth,
+burst and neighbor churn do not: in our evaluation fan-in and cyclic dependency added
+nothing measurable, dependency depth was sign-inconsistent across repos, and the burst
+score is a full-history, effectively monotonic value that would make Activity Risk a
+one-way ratchet. Cyclic dependency, dependency depth, neighbor churn, PageRank and
+betweenness are no longer computed. `fan_in` is still reported per function, and
+`burst_score` is still computed as a cold-start ranking feature (`trainer`).
 
 `burst_score` is a sliding 30-day-window max/mean commit ratio per file (always ≥ 1.0;
 higher means commits cluster into frantic bursts rather than steady, spread-out
@@ -461,104 +581,71 @@ gave the strongest, monotonic gain of every window tested, with a size-confound 
 ruling out "it's just counting more commits." On a high-commit-velocity repo this is a
 real, measured wall-clock cost (a single git subprocess call, but scanning more history:
 +16ms on a moderate-velocity repo, up to +943ms on a very active one in testing) —
-override it with `touch_window_days` in `.hotspotsrc.json` (any positive integer; default
-365) if that cost matters more than the ranking-quality gain for a given repo.
+set `HOTSPOTS_SKIP_TOUCH_METRICS=1` to skip git history entirely if that cost matters more
+than the ranking-quality gain. The window is fixed and not configurable.
 
-Activity Risk is always ≥ LRS. When no git data is available, Activity Risk = LRS.
+### Signal confidence (snapshot mode)
 
-The three live weights (`churn`, `touch`, `recency`) are overridable via the `scoring`
-key in `.hotspotsrc.json`. `fan_in`, `scc`, `depth`, and `burst` are also still accepted
-for forward compatibility (none of the four is read by the live formula):
+`summary.signal_confidence` (`"low"` or `"high"`) and `summary.conventional_prefix_rate`
+(a float between 0 and 1, or `null`) are a repo-level pair: a label telling you whether
+this repo's authorship-based risk signals (`author_entropy` and the signals derived from
+it) have historically been more or less reliable *for this specific repo*, and the raw
+rate the label is derived from, shipped side by side so the label is never a black box —
+anyone can check it against their own repo with `git log HEAD -n 500 --format=%s`.
 
-```json
-{
-  "scoring": {
-    "burst": 0.5
-  }
-}
-```
+`conventional_prefix_rate` is the fraction of the repo's most recent 500 commits (fewer,
+on a smaller repo) whose subject line matches a Conventional-Commits-style prefix
+(`feat:`, `fix(scope)!:`, etc.). `signal_confidence` is `"high"` when that rate is at
+least 0.1, otherwise `"low"`. Both are recomputed fresh on every `analyze` run, never
+cached — in our evaluation, this kind of commit-message convention is something a repo
+adopts partway through its life, not a fixed property, so a stale or full-history value
+would misdescribe current practice. See
+[evidence and limits](https://github.com/Stephen-Collins-tech/hotspots-public-research/blob/main/docs/findings/signal-confidence-tier.md).
 
-`neighbor_churn` is **not** accepted — removed along with the field itself; a config
-file setting it now fails validation. Unset weights fall back to the defaults shown in
-the formula above. Same validation as the LRS `weights` block: non-negative, at most 10.0.
+**Population-level calibration, not a precise per-repo predictor.** In our evaluation,
+repos in the `"high"` tier have a higher *average* authorship-signal reliability than
+repos in the `"low"` tier, across a large cross-repo sample — a real, if moderate,
+pattern. It is not a guarantee for any single repo: at least one repo in our evaluation
+sample fell in the `"low"` tier by commit-message convention while still having one of
+the most reliable authorship signals in the whole sample. Read `signal_confidence` as a
+population-calibrated hint about how much weight to put on `file_risk_score` and related
+rankings for this repo, not as a certified accuracy rating.
+
+`conventional_prefix_rate` is `null` and `signal_confidence` defaults to `"low"` (the
+conservative direction) when a repo has fewer than 20 commits, or when the underlying
+`git log` call fails for any reason — it never panics or errors the whole run.
+
+This field does not change `file_risk_score`, any band boundary, or any ranking order.
 
 ### Call graph metrics (snapshot mode)
 
 - **Fan-in** — functions that call this function (blast radius)
-- **PageRank** — importance/centrality based on call graph topology
-- **SCC size** — strongly connected component size; > 1 = part of a dependency cycle (feeds the `cyclic_hub` pattern detector)
-- **Is entrypoint** — whether call-graph entry-point detection marked this function as one (suppresses `middle_man`/`neighbor_risk` patterns)
-- **Neighbor churn** — sum of churn in directly-called functions (feeds the `neighbor_risk`/`middle_man` pattern detectors; no longer contributes to the live Activity Risk score)
 
-`betweenness` centrality and `dependency_depth` were removed from `callgraph` entirely in
-hotspots 2.0 (no validated consumer once their live-score contribution was
-dropped).
+Fan-in is the only call graph metric still computed. PageRank, betweenness, strongly
+connected components, dependency depth and neighbor churn were removed (no validated
+consumer).
 
-### Quadrant assignment
+### Activity tier
 
-| | Low activity | High activity |
-|---|---|---|
-| **High/Critical band** | `debt` | `fire` |
-| **Low/Moderate band** | `ok` | `watch` |
+Each function gets a `tier` of `active` or `quiet`, based on activity alone:
 
-Activity is "high" if: touch count (365-day window by default, see `touch_window_days`
-above) above population median, OR changed within that same window.
+- `active`: its file has more touches (in the touch window) than the repo median, or it
+  changed in the last 30 days.
+- `quiet`: everything else.
 
-`fire` = live regression risk (refactor now). `debt` = structural debt (schedule proactively). `watch` = monitor. `ok` = no action.
+**Why it exists.** The tier answers "is this code being worked on right now?". It makes no
+claim about how complex the code is; `band` carries that separately, so you can still
+select "complex and active" by combining the two. In our evaluation, adding a complexity
+gate to the activity set did not improve how well it predicted where fixes land, which is
+why the tier is activity-only. See [why the quadrant was replaced](https://github.com/Stephen-Collins-tech/hotspots-public-research/blob/main/docs/findings/quadrant-replaced-by-activity-tier.md).
 
-`quadrant` is population-relative (activity is judged against the current run's
-median/P75) — see "Field stability" above before keying a CI gate on it.
+**How to use it.** The triage view groups functions into `active` and `quiet`, each sorted
+by `activity_risk`. Start with the top of `active`. A function in `quiet` with a high
+`band` is dormant structural risk: not urgent, but worth knowing about before the file
+becomes active.
 
-### Driver labels
-
-Each function gets a single primary diagnosis, checked in priority order:
-
-| Label | Condition | Action |
-|---|---|---|
-| `cyclic_dep` | Part of dependency cycle (SCC > 1) | Break the cycle before adding callers |
-| `high_complexity` | CC above P75 | Schedule refactor; extract sub-functions |
-| `deep_nesting` | ND above P75 | Flatten with early returns or guard clauses |
-| `high_fanout_churning` | FO above P75 AND touches above P50 | Extract interface boundary |
-| `high_fanin_complex` | Fan-in above P75 AND CC above P50 | Extract and stabilize; wide blast radius |
-| `high_churn_low_cc` | Touches above P75 AND CC below P25 | Add regression tests before next change |
-| `composite` | No single dimension clearly dominates | Address the highest dimension first |
-
-Thresholds are percentile-relative (default P=75, configurable via `driver_threshold_percentile`). `cyclic_dep` is the sole absolute check.
-
-`driver_detail` (JSON): for `composite` functions, lists up to 3 near-miss dimensions with their percentile rank (e.g. `"cc (P72), nd (P68)"` — notable but below P75 threshold). Omitted when null.
-
-`driver` and `driver_detail` are population-relative (thresholds are recomputed from
-the current run's distribution) — see "Field stability" above before keying a CI gate
-on them.
-
-### Pattern detection
-
-Patterns are informational labels. A function can have multiple. They do not affect LRS.
-
-**Tier 1 — structural (all modes):**
-
-| Pattern | Trigger |
-|---|---|
-| `complex_branching` | CC ≥ 10 AND ND ≥ 4 |
-| `deeply_nested` | ND ≥ 5 |
-| `exit_heavy` | NS ≥ 5 |
-| `god_function` | LOC ≥ 60 AND FO ≥ 10 |
-| `long_function` | LOC ≥ 80 |
-
-**Tier 2 — enriched (snapshot mode, requires call graph + git data):**
-
-| Pattern | Trigger |
-|---|---|
-| `churn_magnet` | churn ≥ 200 lines AND CC ≥ 8 |
-| `cyclic_hub` | SCC size ≥ 2 AND fan-in ≥ 6 |
-| `hub_function` | fan-in ≥ 10 AND CC ≥ 8 |
-| `middle_man` | fan-in ≥ 8 AND FO ≥ 8 AND CC ≤ 4 |
-| `neighbor_risk` | neighbor churn ≥ 400 AND FO ≥ 8 |
-| `shotgun_target` | fan-in ≥ 8 AND churn ≥ 150 lines |
-| `stale_complex` | CC ≥ 10 AND LOC ≥ 60 AND days since change ≥ 180 |
-| `volatile_god` | Derived: `god_function` AND `churn_magnet` |
-
-All thresholds configurable in `.hotspotsrc.json`. Use `--explain-patterns` to see which conditions triggered each pattern.
+`tier` is population-relative (the median is taken from the current run) — see "Field
+stability" above before keying a CI gate on it.
 
 ---
 
@@ -572,7 +659,14 @@ Config file is auto-discovered from project root in this order:
 
 The project root is determined by walking up from the analyzed path to find `.git`. CLI flags take precedence over config file values.
 
-Validate: `hotspots config validate` / Inspect resolved: `hotspots config show`
+Validate: `hotspots analyze --validate-config` / Inspect resolved: `hotspots analyze --show-config`
+
+Test files are excluded by default using each language's naming convention, so ranking is
+about shipped code: `*.test.*` and `*.spec.*` (TypeScript/JavaScript), `test_*.py` and
+`*_test.py`, `*_test.go`, and, for C and C++, `*_test.{c,cc,cpp,cxx}`, `*_tests.*` and
+`*_unittest.*`. C/C++ test cases written as macros (`TEST(Suite, Name)`) would otherwise rank
+as ordinary functions. Directory-only conventions (a bare `tests/` folder) are not excluded;
+add them under `exclude` if you want them gone.
 
 ### Full schema
 
@@ -586,30 +680,8 @@ Validate: `hotspots config validate` / Inspect resolved: `hotspots config show`
     "**/dist/**", "**/build/**", "**/vendor/**",
     "**/*.pb.go", "**/zz_generated*.go"
   ],
-  "thresholds": {
-    "moderate": 3.0,
-    "high": 6.0,
-    "critical": 9.0
-  },
-  "weights": {
-    "cc": 1.0,
-    "nd": 0.8,
-    "fo": 0.6,
-    "ns": 0.7
-  },
-  "warning_thresholds": {
-    "watch_min": 2.5,
-    "watch_max": 3.0,
-    "attention_min": 5.5,
-    "attention_max": 6.0,
-    "rapid_growth_percent": 50.0
-  },
   "min_lrs": 0.0,
   "top": null,
-  "co_change_window_days": 90,
-  "co_change_min_count": 3,
-  "driver_threshold_percentile": 75,
-  "per_function_touches": true,
   "policy": {
     "critical_introduction": "warn",
     "critical_introduction_reason": "eval/ scripts are one-shot research code reviewed case-by-case, not shipped services — approved by @stephenc222 2026-07-06",
@@ -618,18 +690,9 @@ Validate: `hotspots config validate` / Inspect resolved: `hotspots config show`
 }
 ```
 
-**Unvalidated heuristics.** `thresholds` (RiskBand cutoffs), `weights` (base LRS
-composite weights), and `warning_thresholds` (`watch_min`/`watch_max`/`attention_min`/
-`attention_max`/`rapid_growth_percent`) are shipped defaults with no corresponding
-validation of these specific numbers — unlike `lrs`'s
-component metrics or `fn_changed_lines`, which were evaluated (see
-"Field stability" and the delta section below). Treat them as reasonable starting
-points to tune for your repo, not as calibrated thresholds.
+**Fixed, not configurable.** The LRS component weights, the risk band cutoffs (3 / 6 / 9), the activity-risk scale constants, the touch window (365 days), the churn window (180 days) and the co-change window (90 days, minimum 3 co-changes) are built in. They were previously configurable but nothing in our evaluation supported tuning them per repo, and one shared definition keeps scores comparable across repos and over time. A config file that still sets one of these keys is rejected as an unknown field.
 
 **Validation rules:**
-- `moderate < high < critical` (all positive)
-- `watch_min < watch_max ≤ moderate < attention_min < attention_max ≤ high`
-- All weights non-negative; at least one positive; none > 10.0
 - `policy.*` values must be one of `"block"`, `"warn"`, `"off"`
 - `policy.<name>_reason` is **required** (non-empty) whenever `policy.<name>` is not `"block"`
 - Unknown fields are rejected (to catch typos)
@@ -637,7 +700,7 @@ points to tune for your repo, not as calibrated thresholds.
 
 **`schema_version`:** defaults to the current config schema version (currently `1`) when
 omitted, so existing `.hotspotsrc.json` files without it keep working unchanged. Bumped
-only when a breaking change to weight/threshold semantics needs migration or explicit
+only when a breaking change to config semantics needs migration or explicit
 detection, mirroring `schema_version` on snapshot and delta files.
 
 **`policy`:** severity overrides for the two blocking CI policies. Both default to
@@ -646,23 +709,16 @@ an existing function that regressed to Critical — a Critical function needs re
 either way, so there is no separate new-vs-regressed knob, only overall severity.
 Set to `"warn"` to report without failing CI (e.g. a research repo where new
 one-shot scripts are expected to score high on introduction), or `"off"` to disable
-the policy entirely. Raising `thresholds.critical` instead changes what counts as
-Critical repo-wide (affecting reporting too); `policy` only changes what happens
-once something *is* Critical.
+the policy entirely. `policy` only changes what happens once something *is* Critical; the band cutoffs
+themselves are fixed.
 
 Downgrading a policy below `"block"` requires a `<name>_reason` string — mirroring the
 `// hotspots-ignore: <reason>` convention for per-function suppression — so that anyone
 reviewing a `.hotspotsrc.json` diff sees *why* a blocking gate was weakened, not just
-that it was. `hotspots config validate` rejects a downgrade with a missing or
+that it was. `hotspots analyze --validate-config` rejects a downgrade with a missing or
 whitespace-only reason. This does not make the override unbypassable — anyone with
 commit access to the config can still weaken it, the same as anyone with access to a CI
 workflow file can remove a required check — but it does mean the change can't be silent.
-
-**`driver_threshold_percentile`:** default 75 means a function must be in the top 25% of its metric to receive a specific driver label. Lower (50–60) for small/uniform repos; higher (85–90) for large repos with high median complexity.
-
-**`co_change_window_days`:** days of git history to mine for file co-change pairs. Increase for repos with slow commit cadence.
-
-**`per_function_touches`:** `true` = use cached `git log -L` per-function counts; `false` = file-level batching always (useful in CI without persistent cache).
 
 ---
 
@@ -671,7 +727,7 @@ workflow file can remove a required check — but it does mean the change can't 
 ### Schema versions
 
 As of hotspots 2.0, every JSON-emitting command shares **one envelope and one
-`schema_version` (currently `5`)** — the pre-2.0 model of separate version
+`schema_version` (currently `6`)** — the pre-2.0 model of separate version
 constants per command (`AGENT_SNAPSHOT_SCHEMA_VERSION`, `DELTA_SCHEMA_VERSION`,
 a bare unversioned `--axes` map, etc.) was unified in the 2.0 master-schema cut.
 The envelope always carries `schema_version`, `commit`, and `analysis`; everything
@@ -681,14 +737,14 @@ else is an **optional section**, present only when that command/flag computed it
 |---|---|---|
 | `functions` | always | Full per-function array (`FunctionSnapshot`) |
 | `summary` | always | Population-level aggregate stats |
-| `triage` | `--mode snapshot`, not `--all-functions` | `fire`/`debt`/`watch`/`ok` buckets, each with a per-function `action` |
+| `triage` | default `analyze`, not `--all-functions` | `active`/`quiet` groups, each with a count and the top functions by `activity_risk` |
 | `architecture` | `--all-functions` | `file_risk`/`modules` aggregates |
 | `co_change` | `--all-functions` | File co-change pairs |
-| `coordinate` | `hotspots coordinate` | Ownership/knowledge-mode facts for a file set |
+| `coordinate` | `analyze --files`/`--diff`/`--staged`/`--ownership` | Ownership/knowledge-mode facts for a file set |
 | `delta` | `hotspots diff` | `deltas` array + PR-wide aggregates |
 | `axes` | `--axes` | Risk/Coupling/Ownership per-axis rankings |
 
-`--all-functions` toggles which sections a snapshot-mode run populates (full
+`--all-functions` toggles which sections an `analyze` run populates (full
 `architecture`/`co_change` instead of the triage buckets) — it is not a
 different schema version, just a different set of sections inside the same
 envelope. Always check `schema_version` before consuming output in tooling, and
@@ -696,15 +752,15 @@ check for a section's presence (`Option`/possibly-absent key) rather than
 assuming it's always there.
 
 `analysis.formula_version` is a separate integer that tracks the scoring
-formula (default `ScoringWeights`, `LrsWeights`, `RiskThresholds`), bumped
-only when a default weight or threshold changes. `analysis.tool_version`
+formula (the `activity_risk` constants, `LrsWeights`, `RiskThresholds`), bumped
+only when a weight, threshold or scale constant changes. `analysis.tool_version`
 changes on every release; `formula_version` does not — use it in `hotspots
-diff`/`trends` tooling to tell a score delta caused by a tool upgrade apart
+diff` tooling to tell a score delta caused by a tool upgrade apart
 from one caused by a real code change.
 
 **`formula_version` vs. config `schema_version` — not the same thing.**
-`formula_version` tracks changes to hotspots' *built-in default* weights/thresholds
-(`ScoringWeights::default()` etc.) and is unaffected by a user's own
+`formula_version` tracks changes to hotspots' *built-in* weights/thresholds/scales
+(the `scoring.rs` constants, `LrsWeights::default()` etc.) and is unaffected by a user's own
 `.hotspotsrc.json` — a repo with fully custom weights sees the same
 `formula_version` as one with no config at all, because *their* scoring didn't
 change even when the shipped defaults did. Config `schema_version` (above) tracks
@@ -729,49 +785,37 @@ is not guaranteed to bump it.
   "lrs": 12.4,
   "band": "critical",
   "suppression_reason": null,
-  "churn": { "lines_added": 156, "lines_deleted": 89, "net_change": 67 },
+  "churn": { "lines_added": 156, "lines_deleted": 89 },
   "touch_count": 12,
   "days_since_last_change": 3,
-  "callgraph": {
-    "fan_in": 8, "pagerank": 0.0042,
-    "scc_size": 1, "is_entrypoint": false, "neighbor_churn": 23
-  },
-  "activity_risk": 18.5,
-  "risk_factors": { "complexity": 6.0, "churn": 1.2, "activity": 0.8, "recency": 0.0 },
-  "driver": "high_complexity",
-  "driver_detail": null,
-  "quadrant": "fire",
-  "patterns": ["complex_branching", "churn_magnet"],
-  "pattern_details": null,
+  "callgraph": { "fan_in": 8 },
+  "activity_risk": 2.18,
+  "risk_factors": { "complexity": 0.59, "churn": 0.60, "touch": 0.24, "recency": 0.74 },
+  "tier": "active",
   "subsystem": "",
   "authors_90d": 2,
   "directed_coupling": 0.31
 }
 ```
 
-This is the full per-function shape in `functions[]` — present on every `--mode
-snapshot` run, with or without `--all-functions`. `pattern_details`,
-`pattern_details`-adjacent explanations, and `patterns` itself are populated only
-with `--explain`/`--explain-patterns`; omitted (empty array for `patterns`, absent
-key for `pattern_details`) otherwise. `suppression_reason` is omitted (not null)
+This is the full per-function shape in `functions[]` — present on every `analyze`
+run, with or without `--all-functions`. `suppression_reason` is omitted (not null)
 when no suppression is present. `risk_factors` is the `{complexity, churn,
-activity, recency}` breakdown that sums into `activity_risk` (see Activity Risk
+touch, recency}` breakdown that sums into `activity_risk` (see Activity Risk
 above) — `fan_in`/`cyclic_dependency`/`depth`/`burst` have no field here; they were
 removed from `RiskFactors` in hotspots 2.0.
 
-**This is distinct from the triage view's per-function entries** (`triage.{fire,debt,watch}.top[]`,
-present only on `--mode snapshot` *without* `--all-functions`): those use a
-slimmer shape (`function`, `file`, `line`, `band`, `quadrant`, `driver`, `action`,
+**This is distinct from the triage view's per-function entries** (`triage.{active,quiet}.top[]`,
+present on a default `analyze` run *without* `--all-functions`): those use a
+slimmer shape (`function`, `file`, `line`, `band`, `tier`,
 `lrs`, `activity_risk`, `metrics`, `touch_count`, `days_since_last_change`,
-`fan_in`, `patterns`) that adds a human-readable `action` string but omits
+`fan_in`) that omits
 `risk_factors`/`callgraph`'s other fields/`suppression_reason`/`subsystem`/
 `authors_90d`/`directed_coupling`. Don't assume the two shapes are interchangeable
 when writing a consumer against this schema.
 
 `lrs`, `activity_risk`, and `band` are absolute — stable across runs unless the
-function's own metrics/history change. `quadrant`, `driver`, `driver_detail`, and
-`percentile` (`is_top_10_pct`/`is_top_5_pct`/`is_top_1_pct`, omitted from the example
-above but present when populated) are population-relative — they can change between
+function's own metrics/history change. `tier` is population-relative — it can change between
 runs purely because other functions in the repo changed, even when this function did
 not. See "Field stability" under Metrics above.
 
@@ -825,42 +869,9 @@ defect-correlation-validated threshold.
 ```
 `risk: "expected"` = a static import exists; co-change is explained.
 
-**`architecture.modules`** — directory-level coupling (`ModuleInstability`):
-```json
-{
-  "module": "hotspots-core/src",
-  "file_count": 12,
-  "function_count": 340,
-  "avg_complexity": 6.1,
-  "afferent": 8,
-  "efferent": 3,
-  "module_risk": "high"
-}
-```
-`module_risk: "high"` fires when `avg_complexity > 5.0` — gated on complexity
-alone. `afferent`/`efferent` (external modules that depend on this one / that this
-one depends on) are descriptive facts only — `module_risk` does not depend on
-them. **`instability` (efferent / (afferent + efferent)) was removed entirely in
-hotspots 2.0** (carried no measured signal, ρ≈-0.002, and combining it with
-the complexity gate added no benefit over complexity alone) — do not expect this
-field in current output.
-
-**`aggregates.models`** / **`architecture.models`** — present with `--include-models`:
-```json
-{
-  "items": [{
-    "name": "Snapshot", "file": "...", "line": 219,
-    "kind": "struct", "score": 52.11,
-    "critical": 4, "high": 15, "moderate": 17,
-    "functions": [...]
-  }],
-  "links": [{ "source": 0, "target": 2, "shared_functions": 15, "shared_risk": 83.53 }]
-}
-```
-
 ### Delta output
 
-`hotspots diff`'s JSON output is the 2.0 master-schema envelope (`schema_version: 5`,
+`hotspots diff`'s JSON output is the 2.0 master-schema envelope (`schema_version: 6`,
 unified with the snapshot schema version): the diff itself nested under `delta`. There
 is no separate top-level `commit` — `delta.commit.sha` already carries the head commit,
 and the master schema has zero field duplication (no value appears twice under
@@ -868,7 +879,7 @@ different paths), so it isn't repeated at the envelope's top level too.
 
 ```json
 {
-  "schema_version": 5,
+  "schema_version": 6,
   "delta": {
     "commit": { "sha": "abc123", "parent": "def456" },
     "baseline": false,
@@ -885,10 +896,17 @@ different paths), so it isn't repeated at the envelope's top level too.
       "warnings": []
     },
     "aggregates": {
+      "files": [{
+        "file": "src/api/billing.ts",
+        "net_lrs_delta": 1.4,
+        "regression_count": 1,
+        "improvement_count": 0,
+        "file_risk_score": 7.8,
+        "file_risk_diff_percentile": 0.94,
+        "file_risk_top_decile": true
+      }],
       "pr_summary": {
-        "pr_risk_score": 1.4,
         "fn_changed_lines": 23,
-        "size_band": "small",
         "band": "critical",
         "new_count": 0,
         "modified_count": 1,
@@ -905,35 +923,32 @@ different paths), so it isn't repeated at the envelope's top level too.
 
 Delta statuses: `new`, `deleted`, `modified`, `unchanged` (unchanged omitted by default).
 
+**`delta.aggregates.files`** — one entry per changed file, `net_lrs_delta` sorted descending
+(worst regressions first). `file_risk_score`, `file_risk_diff_percentile`, and
+`file_risk_top_decile` rank that file's `file_risk_score` against only the *other files
+changed in this same diff* — not repo-wide, unlike `aggregates.file_risk` above. A file at or
+above the 90th percentile of that diff-local ranking gets `file_risk_top_decile: true`. The
+three fields are omitted for a file with no `file_risk_score` at all (deleted, or an
+unscoreable type) rather than populated with a zero that would look like a real low score; a
+diff with only one scoreable file gets no percentile/flag for it either (no meaningful
+relative rank in a population of one). In our evaluation this diff-local top decile was a
+real, cutoff-robust signal — replicated on repos outside the original sample — even though
+`file_risk_score`'s raw value does not calibrate as an absolute probability (see
+[the evidence](https://github.com/Stephen-Collins-tech/hotspots-public-research/blob/main/docs/findings/README.md)
+in the public findings index — look for the top-decile flag row).
+`--format text` marks these files with `[top 10%]` inline.
+
 **`delta.aggregates.pr_summary`** — collapses every changed function into a single PR-wide
-risk view: `pr_risk_score` is the net LRS delta summed across the whole diff (new
-functions add `after.lrs`, deleted functions subtract `before.lrs`, modified
-functions add `delta.lrs`); `band` is the highest risk band reached by any
-new/modified function's `after` state.
+view. `band` is the highest risk band reached by any new/modified function's `after`
+state; the counts and `band_upgrades` summarize what changed.
 
 **`fn_changed_lines`** is the count of diff-changed lines (`git diff -U0`) that fall inside a
-touched function's line span, summed across the whole diff — in our evaluation, tested directly against the real
-compiled binary, it was the strongest
-predictor of which PRs later need a defect fix, beating `pr_risk_score` and every other
-LRS-weighted score tried on every repo tested. **Read `pr_risk_score` as a structural signal
-(what's the worst code in this diff), not a validated risk estimate** — `fn_changed_lines` is
-the better-evidenced number for "is this PR risky." Present whenever `aggregates` is attached
+touched function's line span, summed across the whole diff. In our evaluation, tested directly
+against the real compiled binary, it was the strongest predictor of which PRs later need a
+defect fix, beating every LRS-weighted score tried on every repo tested. That is why no
+composite "PR risk score" is reported: read `fn_changed_lines` for "is this PR risky" and
+`band` for "what is the worst code in this diff". See [the evidence](https://github.com/Stephen-Collins-tech/hotspots-public-research/blob/main/docs/findings/pr-risk-score-removed.md). Present whenever `aggregates` is attached
 (always true for `hotspots diff` output).
-
-**`size_band`** buckets `fn_changed_lines` into `"small"` / `"medium"` / `"large"` /
-`"very_large"` for a quick, human-readable comparison across PRs. **Unlike `fn_changed_lines`
-itself, this is not a research-derived signal** — no finding specifies where "small" ends and
-"large" begins; the cutoffs (default: <50/<200/<500/else) are an arbitrary, configurable
-presentation judgment, the same category as `RiskThresholds`' own LRS band cutoffs. Override
-via `.hotspotsrc.json`'s `change_size_thresholds` (`small`/`medium`/`large`, each a
-`fn_changed_lines` count; must satisfy `small < medium < large`) if the defaults don't fit
-your repo's typical change size:
-
-```json
-{
-  "change_size_thresholds": { "small": 30, "medium": 150, "large": 600 }
-}
-```
 
 ---
 
@@ -948,13 +963,35 @@ your repo's typical change size:
 | Rust | `.rs` |
 | Java | `.java` |
 | C / C headers | `.c`, `.h` |
+| C++ | `.cpp`, `.cc`, `.cxx`, `.hpp`, `.hxx`, `.hh` |
 | C# | `.cs` |
+| PHP | `.php` |
 | Vue | `.vue` |
 | Astro | `.astro` |
 
-All languages have full parity across all metrics and features. Vue and Astro score only the
+All languages have full parity across all metrics and features, with the C++ caveats below. Vue and Astro score only the
 `<script>` block / `---` frontmatter fence respectively — template/markup sections are not
 analyzed for complexity.
+
+### C++ notes
+
+- **The score's ranking was checked on C++:** it puts files that later get bug fixes above chance,
+  mostly through its git-activity terms, but misses most of them in absolute terms, so treat it as an
+  ordering to read first, not a detector. See [Why the formula looks like this](https://github.com/Stephen-Collins-tech/hotspots-public-research/blob/main/docs/findings/activity-risk-formula.md).
+- **Function names.** Free functions keep their plain name. Members and functions inside
+  namespaces or classes are qualified (`ns::Class::method`, `Foo::~Foo`, `Foo::operator==`). If
+  two functions in one file share a qualified name (overloads), each gets its parameter types
+  appended, for example `f(int)` and `f(std::string&)`, so deltas can tell them apart.
+- **Lambdas** count toward the function that contains them and are not reported separately.
+- **Macros are not expanded.** Code that depends on macros the parser cannot see (for example a
+  namespace opened by a macro, as in some header-only libraries) may be named without its
+  namespace or, if the macro makes the syntax unparseable, left out of the ranking.
+- **`.h` files** are parsed as C unless they contain C++ markers in code (`class`, `template`,
+  `namespace`, `::`, range-based `for`, access labels), in which case they are parsed as C++. Markers inside
+  comments and string literals are ignored, so a C header that mentions "size class" in a comment stays C.
+  A header with no marker is also parsed as C++ if the C grammar reports errors and the C++ grammar parses it
+  without any (for example one using references or `constexpr`).
+- Objective-C++ (`.mm`) and CUDA (`.cu`) are not supported.
 
 **JSX note:** `.jsx` and `.tsx` files support JSX syntax. Plain `.js` files also enable JSX parsing (React webpack convention). JSX elements do not add CC; control flow in JSX (`&&`, ternary) does.
 

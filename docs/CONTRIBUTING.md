@@ -2,7 +2,7 @@
 
 ## Setup
 
-**Prerequisites:** Rust 1.75+ (`rustup install stable`), Git. Node.js 18+ only needed for GitHub Action development.
+**Prerequisites:** Rust 1.89+ (`rustup install stable`), Git. Node.js 18+ only needed for GitHub Action development.
 
 ```bash
 git clone https://github.com/Stephen-Collins-tech/hotspots.git
@@ -82,11 +82,10 @@ hotspots/
 │   ├── cfg/               # CFG types and validation
 │   ├── metrics.rs         # raw metric extraction
 │   ├── risk.rs            # LRS formula
-│   ├── patterns.rs        # pattern detection
 │   ├── snapshot.rs        # snapshot persistence
 │   ├── delta.rs           # delta computation
 │   ├── policy.rs          # policy engine
-│   ├── callgraph.rs       # fan-in/out, PageRank, betweenness, SCC
+│   ├── callgraph.rs       # call graph and fan-in
 │   ├── git.rs             # git log, touch cache, ref resolution
 │   └── config.rs          # config loading
 ├── hotspots-cli/src/
@@ -194,7 +193,7 @@ We follow [Semantic Versioning](https://semver.org/): MAJOR for breaking API cha
 ## Reporting bugs and requesting features
 
 - Bugs: [GitHub Issues](https://github.com/Stephen-Collins-tech/hotspots/issues) — include version (`hotspots --version`), OS, steps to reproduce, expected vs actual
-- Features: [GitHub Discussions](https://github.com/Stephen-Collins-tech/hotspots/discussions) — describe the use case, not just the solution
+- Features: [GitHub Issues](https://github.com/Stephen-Collins-tech/hotspots/issues/new) — describe the use case, not just the solution
 
 ## Code of conduct
 

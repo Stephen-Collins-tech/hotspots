@@ -6,6 +6,7 @@
 
 [![CI](https://github.com/Stephen-Collins-tech/hotspots/actions/workflows/ci.yml/badge.svg)](https://github.com/Stephen-Collins-tech/hotspots/actions/workflows/ci.yml)
 [![Security](https://github.com/Stephen-Collins-tech/hotspots/actions/workflows/security.yml/badge.svg)](https://github.com/Stephen-Collins-tech/hotspots/actions/workflows/security.yml)
+[![npm downloads](https://img.shields.io/npm/dm/@stephencollinstech/hotspots.svg)](https://www.npmjs.com/package/@stephencollinstech/hotspots)
 
 **Website:** https://hotspots.dev &nbsp;|&nbsp; **Docs:** https://docs.hotspots.dev &nbsp;|&nbsp; **Crates.io:** [![crates.io](https://img.shields.io/crates/v/hotspots-cli.svg)](https://crates.io/crates/hotspots-cli)
 
@@ -28,6 +29,8 @@ curl -fsSL https://raw.githubusercontent.com/Stephen-Collins-tech/hotspots/main/
 ```
 
 Windows: download the binary from [GitHub Releases](https://github.com/Stephen-Collins-tech/hotspots/releases/latest).
+
+**New here?** Start with the [Quick Start guide](https://docs.hotspots.dev/quickstart).
 
 Verify: `hotspots --version`
 
@@ -59,25 +62,25 @@ hotspots analyze src/
 
 ```bash
 # Per-function explanations with refactoring advice
-hotspots analyze . --mode snapshot --format text --explain --top 10
+hotspots analyze . --format text --explain --top 10
 
 # Block complexity regressions in CI
-hotspots analyze src/ --mode delta --policy
+hotspots diff --auto-analyze --policy
 
 # Compare any two git refs
 hotspots diff main HEAD --top 10 --policy
 
 # Interactive HTML report
-hotspots analyze src/ --mode snapshot --format html
+hotspots analyze src/ --format html
 
 # JSON for tooling/AI
 hotspots analyze src/ --format json
 
-# Track trends over time
-hotspots trends .
+# Train a repo-specific ranker from your bug history (always runs its own P@K eval)
+hotspots train . --blame
 
-# Train a repo-specific ranker from your bug history
-hotspots train . --blame --eval
+# Driving this CLI from a coding agent? Start here
+hotspots analyze --help-agent
 ```
 
 ---
@@ -99,24 +102,29 @@ LRS = 1.0×R_cc + 0.8×R_nd + 0.6×R_fo + 0.7×R_ns
 
 where each component is log-scaled and capped to prevent outliers from dominating ([full formula, caps, and weight rationale](docs/REFERENCE.md#lrs-formula)).
 
-In **snapshot mode**, LRS is combined with git history (churn, touch frequency, recency) and call graph metrics (fan-in, PageRank, SCC membership) to compute an **Activity Risk Score** and place each function in a triage quadrant:
+Every `analyze` run also combines LRS with the file's git history (churn, touch frequency, recency) into an absolute **Activity Risk Score**, and marks each function `active` (its file is touched more than the repo median, or changed in the last 30 days) or `quiet`:
 
-| Quadrant | Complexity | Activity | Action |
-|---|---|---|---|
-| `fire` | High | High | Refactor now |
-| `debt` | High | Low | Schedule before next push |
-| `watch` | Low | High | Monitor |
-| `ok` | Low | Low | Leave it alone |
+```
+Activity Risk = LRS/20.2 + churn + touch + recency      (each term scaled to 0–1)
+```
+
+Activity Risk says where attention is likely needed next, not how good the code is. Editing a file raises it for every function in the file and it decays as the file goes quiet, so use the risk **band** (from LRS) to judge structure and Activity Risk to decide where to look first. See [Activity Risk](docs/REFERENCE.md#activity-risk-score-snapshot-mode) and [Activity tier](docs/REFERENCE.md#activity-tier).
 
 **Risk bands:** Low (< 3) · Moderate (3–6) · High (6–9) · Critical (≥ 9)
+
+These formulas aren't hand-tuned guesses — every weight, cutoff, and signal that made it into the
+CLI was validated (or rejected) against real repo history and ground-truth bug/fix data in the
+open [hotspots-public-research](https://github.com/Stephen-Collins-tech/hotspots-public-research)
+repo. See its [findings index](https://github.com/Stephen-Collins-tech/hotspots-public-research/blob/main/docs/findings/README.md)
+for the evidence behind each shipped feature, including the negative results that kept things out.
 
 ---
 
 ## Supported Languages
 
-TypeScript · JavaScript · Go · Python · Rust · Java · C/C headers · C# · Vue · Astro
+TypeScript · JavaScript · Go · Python · Rust · Java · C/C headers · C++ · C# · PHP · Vue · Astro
 
-All 13 file extensions (`.ts`, `.tsx`, `.mts`, `.cts`, `.js`, `.jsx`, `.mjs`, `.cjs`, `.go`, `.py`, `.rs`, `.java`, `.c`, `.h`, `.cs`, `.vue`, `.astro`) work out of the box.
+All supported file extensions (`.ts`, `.tsx`, `.mts`, `.cts`, `.js`, `.jsx`, `.mjs`, `.cjs`, `.go`, `.py`, `.rs`, `.java`, `.c`, `.h`, `.cpp`, `.cc`, `.cxx`, `.hpp`, `.hxx`, `.hh`, `.cs`, `.php`, `.vue`, `.astro`) work out of the box.
 
 ---
 
@@ -148,7 +156,7 @@ Posts PR comments, generates HTML reports, fails builds on policy violations.
 
 ```bash
 # Fail CI if new critical functions introduced or LRS increases ≥ 1.0
-hotspots analyze src/ --mode delta --policy
+hotspots diff --auto-analyze --policy
 ```
 
 Exit code 1 on blocking violations, 0 on warnings only.
@@ -157,11 +165,7 @@ Exit code 1 on blocking violations, 0 on warnings only.
 
 ## Key Features
 
-**Policy engine** — blocks: new critical-risk functions, LRS regressions ≥ 1.0, net repo regression ≥ 5.0. Warns: approaching thresholds, rapid growth > 50%.
-
-**Driver labels** — each function gets a primary diagnosis: `high_complexity`, `deep_nesting`, `exit_heavy`, `high_churn_low_cc`, `high_fanout_churning`, `high_fanin_complex`, `cyclic_dep`, or `composite`.
-
-**Pattern detection** — 13 named patterns in two tiers: structural (always, e.g. `complex_branching`, `god_function`) and enriched (snapshot mode, e.g. `churn_magnet`, `cyclic_hub`, `volatile_god`).
+**Policy engine** — blocks: new critical-risk functions and LRS regressions ≥ 1.0.
 
 **Suppression comments** — exclude functions from CI failures while keeping them visible:
 ```typescript
@@ -169,20 +173,21 @@ Exit code 1 on blocking violations, 0 on warnings only.
 function legacyBillingLogic() { ... }
 ```
 
-**Trained ranker** — fit a RandomForest from your repo's bug-fix history:
+**Trained ranker** — fit a RandomForest from your repo's bug-fix history (training always
+checks P@K vs. base rate before saving the model):
 ```bash
-hotspots train . --blame --eval   # train + check P@K vs base rate
+hotspots train . --blame
 ```
 
-**Output formats** — `text` (terminal), `json` (machine), `jsonl` (streaming), `html` (interactive), `sarif` (GitHub Code Scanning).
+**Output formats** — `text` (terminal), `json` (machine), `html` (interactive), `sarif` (GitHub Code Scanning).
 
 **Configuration** — `.hotspotsrc.json` in project root (auto-discovered):
 ```json
 {
   "include": ["src/**/*.ts"],
   "exclude": ["**/*.test.ts"],
-  "thresholds": { "moderate": 3.0, "high": 6.0, "critical": 9.0 },
-  "weights": { "cc": 1.0, "nd": 0.8, "fo": 0.6, "ns": 0.7 }
+  "min_lrs": 0.0,
+  "policy": { "critical_introduction": "block" }
 }
 ```
 
@@ -190,10 +195,18 @@ hotspots train . --blame --eval   # train + check P@K vs base rate
 
 ## Documentation
 
+- [docs/COMMANDS.md](docs/COMMANDS.md) — every command: why it exists, when to use it, how to read its output
 - [docs/USAGE.md](docs/USAGE.md) — workflows, CI setup, output formats, policy engine, suppression, training, snapshot management
 - [docs/REFERENCE.md](docs/REFERENCE.md) — complete CLI reference, all flags, config options, JSON schema, metrics formula
 - [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md) — system design, analysis pipeline, invariants, design decisions
 - [docs/CONTRIBUTING.md](docs/CONTRIBUTING.md) — dev setup, adding languages, release process
+- [hotspots-public-research](https://github.com/Stephen-Collins-tech/hotspots-public-research) — the published evidence behind the scoring formulas: what was tested, what shipped, and what was rejected
+
+---
+
+## Telemetry (opt-in)
+
+Off by default. If you choose to enable it (set `HOTSPOTS_TELEMETRY=on`), hotspots sends one anonymous ping a day (version, OS, architecture, install channel, subcommand name, random install id) so I can see real usage and decide what to improve. No code, paths or results. Run `hotspots analyze --show-config` to see whether it's currently on, and unset `HOTSPOTS_TELEMETRY` (or set it to anything other than `on`) to turn it off. Details: [docs/TELEMETRY.md](docs/TELEMETRY.md).
 
 ---
 
@@ -210,7 +223,7 @@ hotspots train . --blame --eval   # train + check P@K vs base rate
 ## Contributing
 
 - Bug reports: [GitHub Issues](https://github.com/Stephen-Collins-tech/hotspots/issues)
-- Feature requests: [GitHub Discussions](https://github.com/Stephen-Collins-tech/hotspots/discussions)
+- Feature requests: [GitHub Issues](https://github.com/Stephen-Collins-tech/hotspots/issues/new) (describe the use case)
 - PRs: see [docs/CONTRIBUTING.md](docs/CONTRIBUTING.md)
 
 ---

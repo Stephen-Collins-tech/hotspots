@@ -3,60 +3,49 @@
 ## Basic Analysis
 
 ```bash
-hotspots analyze src/              # text output, all functions
-hotspots analyze src/ --top 20     # top 20 by LRS
-hotspots analyze src/ --min-lrs 5  # only LRS ≥ 5.0
-hotspots analyze src/ --format json
-hotspots analyze src/ --format jsonl | grep '"band":"critical"'
+hotspots analyze src/ --format json                  # JSON output, all functions
+hotspots analyze src/ --format json --top 20         # top 20 by LRS
+hotspots analyze src/ --format json --min-lrs 5       # only LRS ≥ 5.0
+hotspots analyze src/ --explain --top 10              # human-readable, with risk breakdown
+hotspots analyze src/ --format json | jq '.functions[] | select(.band=="critical")'
 ```
 
-## Snapshot Mode
+Text format needs `--explain` or `--level file` (plain text output without either is an
+error — see [Troubleshooting](#troubleshooting)); `--format json`/`html`/`sarif` need
+neither.
 
-Snapshot mode captures a full analysis tied to the current git commit. It enables:
-- Delta comparisons (`--mode delta`)
-- Trend tracking (`hotspots trends`)
+## Snapshots
+
+Every `analyze` run captures a full analysis tied to the current git commit and, by
+default, writes it to disk. This enables:
+- Diff comparisons (`hotspots diff`)
 - HTML trend charts
 - Trained ranker scoring
 
 ```bash
-# Capture current state
-hotspots analyze . --mode snapshot
+# Capture current state (persisted by default)
+hotspots analyze .
 
-# Snapshot with detailed per-function explanation
-hotspots analyze . --mode snapshot --format text --explain --top 10
+# With detailed per-function explanation
+hotspots analyze . --format text --explain --top 10
 
-# Snapshot without saving to disk
-hotspots analyze . --mode snapshot --no-persist --format json
+# Without saving to disk
+hotspots analyze . --no-persist --format json
 
 # Regenerate an existing snapshot (e.g. after config change)
-hotspots analyze . --mode snapshot --force
+hotspots analyze . --force
 ```
 
 Snapshots are stored as `.hotspots/snapshots/<commit-sha>.json.zst` and are immutable by default.
 
-### Higher-level views (snapshot mode only)
+### Higher-level views
 
 ```bash
 # File-level risk table (ranked by composite file_risk_score)
-hotspots analyze . --mode snapshot --format text --level file
-
-# Module-level complexity/coupling view (directory level)
-hotspots analyze . --mode snapshot --format text --level module
+hotspots analyze . --format text --level file
 ```
 
-File risk score = `max_cc×0.4 + avg_cc×0.3 + log2(fn_count+1)×0.2`. `module_risk: "high"` fires at `avg_complexity > 5.0` — gated on complexity alone. `afferent`/`efferent` (external modules that depend on this one / that this one depends on) are reported as informational facts only. The module-level `instability` metric (Robert Martin's efferent/(afferent+efferent)) was removed entirely in hotspots 2.0 — it carried no measured signal and is no longer computed or reported.
-
-## Delta Mode
-
-Delta mode compares the current state against the parent commit snapshot.
-
-```bash
-hotspots analyze . --mode delta --format text
-hotspots analyze . --mode delta --policy        # exit 1 on blocking violations
-hotspots analyze . --mode delta --format json   # machine-readable output
-```
-
-In PR context (GitHub Actions, GitLab CI, CircleCI, Travis), delta mode automatically compares against the merge-base rather than the direct parent. Detection is via environment variables (`GITHUB_EVENT_NAME=pull_request`, `CI_MERGE_REQUEST_IID`, etc.).
+File risk score = `max_cc×0.4 + avg_cc×0.3 + log2(fn_count+1)×0.2`.
 
 ## Cold-Start Ranking
 
@@ -70,9 +59,9 @@ hotspots analyze . --cold-start
 hotspots analyze . --cold-start --top 20
 ```
 
-It skips the trained-ranker/snapshot pipeline entirely (`--mode` can't be combined with
-it) and picks one of three strategies per-repo, printed as the route before the ranked
-list:
+It skips the trained-ranker/snapshot pipeline entirely (mutually exclusive with `--axes`
+and every other absorbed-subcommand flag) and picks one of three strategies per-repo,
+printed as the route before the ranked list:
 
 - **`formula`** — commit activity is concentrated in a few files; the existing
   `activity_risk`/`lrs` score is already a good day-one ranking.
@@ -88,7 +77,14 @@ thresholds.
 
 ## `hotspots diff`
 
-Compare snapshots between any two git refs (not just parent → HEAD):
+Reviewing a PR? Run it with no args — `base` auto-detects the merge-base against your default
+branch and `head` defaults to `HEAD`:
+
+```bash
+hotspots diff --auto-analyze --policy   # the "review my PR" entry point
+```
+
+Or compare snapshots between any two git refs explicitly (not just parent → HEAD):
 
 ```bash
 hotspots diff main HEAD               # compare branch vs main
@@ -99,63 +95,72 @@ hotspots diff main HEAD --format json
 
 Both refs must have existing snapshots. If one is missing:
 ```bash
-git checkout main && hotspots analyze . --mode snapshot
-git checkout my-branch && hotspots analyze . --mode snapshot
+git checkout main && hotspots analyze .
+git checkout my-branch && hotspots analyze .
 hotspots diff main HEAD
 ```
 
 `--top N` applies *after* policy evaluation, so violations outside the top N are still detected.
+It ranks and limits only `new`/`modified` entries; `deleted` functions are excluded from the
+top-N cutoff entirely rather than ranked by their pre-deletion complexity — a deleted function's
+complexity isn't signal for "what should I review," and research found including it diluted
+recall of real regressions in the truncated view.
 
 **Exit codes:** 0 = success, 1 = policy failure, 2 = auto-analysis failed, 3 = snapshot missing.
 
-### PR risk score, and the better-evidenced number next to it
+### What the PR summary shows
 
-Every `diff` collapses all function-level changes into `pr_risk_score`
-(net LRS delta across the whole diff — new functions add their LRS, deleted
-functions subtract theirs, modified functions add their ΔLRS) plus a `band`
-(the highest risk band reached by any new or modified function). Text output
-prints it under the summary line; JSON/JSONL expose it at
-`delta.aggregates.pr_summary`; the HTML report shows it as a summary card.
+Every `diff` collapses all function-level changes into one PR-wide summary: the number of
+new, modified and deleted functions, the highest risk `band` reached by any new or modified
+function, and `fn_changed_lines`, the diff-changed lines that fall inside a touched
+function. Text output prints it under the summary line; JSON exposes it at
+`delta.aggregates.pr_summary`; the HTML report shows it as summary cards.
 
-**Read `pr_risk_score` as a structural signal (what's the worst code in this
-diff), not a validated risk estimate.** In our evaluation, tested directly
-against the real compiled binary, it does not beat a simple size
-measure at predicting which PRs later need a defect fix. The better-evidenced
-number sits right next to it: `fn_changed_lines` — diff-changed lines that
-fall inside a touched function — was the strongest tested predictor in
-that same evaluation. `size_band` (`small`/`medium`/`large`/`very_large`)
-buckets it for a quick glance across PRs; unlike `fn_changed_lines` itself,
-the band's cutoffs are a display convenience, not a research finding —
-override them via `.hotspotsrc.json`'s `change_size_thresholds` if the
-defaults don't fit your repo (see [REFERENCE.md](REFERENCE.md#activity-risk-score-snapshot-mode)).
+**Why `fn_changed_lines` and not a combined risk score.** In our evaluation, tested
+directly against the real compiled binary, `fn_changed_lines` was the strongest predictor of
+which PRs later need a defect fix, and every LRS-based PR score we tried was weaker. So the
+summary reports the line count for "is this PR risky" and the `band` for "what is the worst
+code in this diff", and does not add up LRS into a single PR score.
 
 ```
 3 modified, 1 new, 0 deleted
-Changed lines in touched functions: 84 · medium (strongest tested predictor of defect risk in our evaluation; ...)
-PR risk score: +7.50 (band: critical) — structural signal, not validated as beating the line-count measure above
+Changed lines in touched functions: 84 (strongest tested predictor of defect risk in our evaluation) · highest band: critical
 ====================================================================================================
 ```
 
-## `hotspots coordinate`
+### Which changed file deserves the closest look
+
+Each changed file is also ranked by `file_risk_score` against only the *other files changed
+in this same diff* — not repo-wide. Files at or above the 90th percentile of that diff-local
+ranking are marked `[top 10%]` in `--format text`, next to the file name in the per-function
+table; JSON exposes the full ranking as `file_risk_score`/`file_risk_diff_percentile`/
+`file_risk_top_decile` on each entry in `delta.aggregates.files`. A file with no
+`file_risk_score` (deleted, or an unscoreable type) is left out of the ranking rather than
+shown with a misleading low score, and a diff with only one scoreable file gets no flag at
+all. See [Reference](REFERENCE.md) for the full field list.
+
+## `hotspots analyze` — ownership risk
 
 Before starting work on a set of files — your own, or a set an AI coding agent is about
-to touch — check whether they're entangled with other in-flight work:
+to touch — check whether they're entangled with other in-flight work. This used to be the
+standalone `hotspots coordinate` command; it's a set of flags on `analyze` now:
 
 ```bash
-hotspots coordinate . --files src/api.ts,src/db.ts
-hotspots coordinate . --staged                    # from `git diff --cached --name-only`
-git diff main | hotspots coordinate . --diff       # derive the file set from a unified diff on stdin
+hotspots analyze . --files src/api.ts,src/db.ts
+hotspots analyze . --staged                    # from `git diff --cached --name-only`
+hotspots analyze . --ownership                 # same as --staged, with no file list to type
+git diff main | hotspots analyze . --diff      # derive the file set from a unified diff on stdin
 ```
 
 Output (JSON only today):
 
 ```json
 {
-  "schema_version": 5,
+  "schema_version": 6,
   "coordinate": {
     "input_files": ["src/api.ts", "src/db.ts"],
     "ownership": [
-      { "file": "src/api.ts", "author_count": 2, "author_entropy": 0.61, "newcomer_rate": 0.43, "knowledge_mode": null }
+      { "file": "src/api.ts", "author_count": 2, "author_entropy": 0.61, "newcomer_rate": 0.43, "knowledge_mode": null, "ownership_risk": 0.61, "ownership_risk_band": "low" }
     ]
   }
 }
@@ -164,7 +169,9 @@ Output (JSON only today):
 - **`ownership`** — `author_count`, `author_entropy` (0 = one owner, higher = more diffuse),
   `newcomer_rate`, and `knowledge_mode` (`"concentrated"` when ownership is narrow enough that
   a single-owner handoff is more likely than a real conflict; `null` otherwise — there is no
-  `"diffuse"` value today).
+  `"diffuse"` value today), `ownership_risk` (normalized entropy, higher = more diffuse) and
+  `ownership_risk_band` (`low`/`medium`/`high`). Rank a set of files by `ownership_risk` to
+  decide which ones need coordination first.
 
 Earlier versions also reported raw co-change coupling facts (`within_set`, `hidden_dependencies`)
 as descriptive data with no recommendation attached. Hotspots 2.0 removed them too, once the bar
@@ -175,7 +182,7 @@ has. Use `knowledge_mode` and your own judgment instead.
 
 ## Policy Engine
 
-The policy engine runs in delta mode (`--mode delta --policy` or `hotspots diff ... --policy`).
+The policy engine runs via `hotspots diff ... --policy`.
 
 **Blocking by default (exit code 1) — severity configurable, see below:**
 - `critical-introduction` — new or existing function crosses LRS ≥ 9.0
@@ -185,25 +192,7 @@ The policy engine runs in delta mode (`--mode delta --policy` or `hotspots diff 
   gather enough evidence to say whether that miscalibration matters in practice
   (see the doc comment on `REGRESSION_THRESHOLD` in `hotspots-core/src/policy.rs`).
 
-**Warnings (exit code 0, informational):**
-- `watch-threshold` — function entering watch range (default LRS 2.5–3.0)
-- `attention-threshold` — function entering attention range (default LRS 5.5–6.0)
-- `rapid-growth` — LRS increase > 50% on any function
-- `suppression-missing-reason` — `// hotspots-ignore:` with no reason text
-- `net-repo-regression` — total LRS increased across all changes (any positive delta)
-
-Configure thresholds in `.hotspotsrc.json`:
-```json
-{
-  "warning_thresholds": {
-    "watch_min": 2.5,
-    "watch_max": 3.0,
-    "attention_min": 5.5,
-    "attention_max": 6.0,
-    "rapid_growth_percent": 50.0
-  }
-}
-```
+**Warnings (exit code 0, informational):** none by default. A policy you downgrade to `"warn"` (below) reports as a warning instead of failing.
 
 ### Downgrading a blocking policy for your repo
 
@@ -228,7 +217,7 @@ future regression detection on them):
 
 Each policy accepts `"block"` (default), `"warn"` (report, exit 0), or `"off"`
 (skip entirely). Downgrading below `"block"` **requires** a `<name>_reason` string —
-`hotspots config validate` rejects a missing or blank one. This mirrors the
+`hotspots analyze --validate-config` rejects a missing or blank one. This mirrors the
 `// hotspots-ignore: <reason>` convention: the point isn't to make the gate
 unbypassable (anyone with commit access to `.hotspotsrc.json` can weaken it, same as
 anyone with access to a CI workflow file can remove a required check) — it's to make
@@ -321,7 +310,7 @@ jobs:
 
 ```bash
 # Fail CI on blocking violations
-hotspots analyze src/ --mode delta --policy
+hotspots diff --auto-analyze --policy
 ```
 
 For GitLab CI:
@@ -332,7 +321,7 @@ hotspots:
   before_script:
     - cargo install hotspots-cli
   script:
-    - hotspots analyze src/ --mode delta --policy
+    - hotspots diff --auto-analyze --policy
   artifacts:
     paths: [.hotspots/report.html]
     expire_in: 1 week
@@ -350,9 +339,8 @@ hotspots:
 ### Text
 
 ```bash
-hotspots analyze src/ --format text             # basic table
-hotspots analyze . --mode snapshot --format text --explain  # with per-function detail
-hotspots analyze . --mode snapshot --format text --level file
+hotspots analyze . --format text --explain  # with per-function detail
+hotspots analyze . --format text --level file
 ```
 
 Color-coded by risk band (critical=red, high=yellow, moderate=blue, low=green). Disable: `NO_COLOR=1 hotspots analyze ...`.
@@ -371,13 +359,12 @@ No `✦` lines appear without a trained ranker.
 
 ```bash
 hotspots analyze src/ --format json
-hotspots analyze . --mode snapshot --format json --all-functions  # full functions array
-hotspots analyze . --mode snapshot --format json --include-models  # add model risk map
+hotspots analyze . --format json --all-functions  # full functions array
 ```
 
-Every JSON output is the unified master-schema envelope (`schema_version: 5`, same version
-across `analyze`, `diff`, `coordinate`, and `--axes`). Default snapshot JSON omits the flat
-`functions` array in favor of the triage-first structure (`fire`/`debt`/`watch`/`ok` buckets);
+Every JSON output is the unified master-schema envelope (`schema_version: 6`, same version
+across `analyze`, `diff`, the ownership-risk flags, and `--axes`). Default JSON omits the
+flat `functions` array in favor of the triage-first structure (`active`/`quiet` groups);
 use `--all-functions` to get the flat `functions` array instead. Always check `schema_version`
 in tooling.
 
@@ -392,39 +379,35 @@ jq '.aggregates.by_band' output.json
 # Top 10 by LRS
 jq '.functions | sort_by(.lrs) | reverse | .[0:10]' output.json
 
-# Functions with a specific pattern
-jq '.functions[] | select(.patterns[]? == "god_function") | .function_id' output.json
-```
-
-### JSONL (streaming)
-
-One JSON object per line — ideal for pipelines and large repos:
-
-```bash
-hotspots analyze src/ --format jsonl | grep '"band":"critical"'
-hotspots analyze src/ --format jsonl | jq -c 'select(.lrs > 9)'
 ```
 
 ### HTML
 
-Interactive self-contained report with sortable table, risk landscape scatter plot, pattern breakdown panel, and trend charts (requires ≥ 2 snapshots):
+Interactive self-contained report with sortable table, risk landscape scatter plot, and trend charts (requires ≥ 2 snapshots):
 
 ```bash
-hotspots analyze . --mode snapshot --format html
+hotspots analyze . --format html
 open .hotspots/report.html   # macOS
+```
+
+Need JSON and the report for the same commit? One run writes both, so the second analysis (about as
+expensive as the first on large repos) is avoided:
+
+```bash
+hotspots analyze . --format json --html-output report.html > snapshot.json
 ```
 
 ### SARIF (GitHub Code Scanning)
 
 ```bash
-hotspots analyze . --mode snapshot --format sarif --output .hotspots/results.sarif
+hotspots analyze . --format sarif --output .hotspots/results.sarif
 ```
 
-Requires `--mode snapshot`. Maps bands to SARIF levels: critical→error, high→warning, moderate→note. Integrate with GitHub code scanning:
+Maps bands to SARIF levels: critical→error, high→warning, moderate→note. Integrate with GitHub code scanning:
 
 ```yaml
 - name: Run Hotspots
-  run: hotspots analyze . --mode snapshot --format sarif --output .hotspots/results.sarif
+  run: hotspots analyze . --format sarif --output .hotspots/results.sarif
 - uses: github/codeql-action/upload-sarif@v3
   with:
     sarif_file: .hotspots/results.sarif
@@ -447,7 +430,7 @@ def legacy_billing_logic(): ...
 Rules:
 - Comment must be on the line **immediately before** the function (no blank line between)
 - Format: `// hotspots-ignore: <reason>` — use `#` instead of `//` for Python; every other
-  supported language (Go, Java, C#, Rust, C/C++, TypeScript/JavaScript, Vue, Astro) uses `//`
+  supported language (Go, Java, C#, PHP, Rust, C/C++, TypeScript/JavaScript, Vue, Astro) uses `//`
 - Reason is required (missing reason triggers a warning, not a hard failure)
 - Suppressed functions still appear in all reports with a `suppression_reason` field
 - Suppressed functions still count toward net repo regression
@@ -456,82 +439,44 @@ Good reasons: complex algorithm with test coverage, generated code, migration pe
 
 ## Touch Metrics
 
-Touch metrics measure how often functions change in git history. Controlled by `--touch-mode`:
+Touch metrics measure how often a file has changed in the last 365 days and how long ago it last changed. They feed `activity_risk` and are computed from one batched `git log` per file.
 
 ```bash
-# Default: hybrid mode (file-level for most, per-function for active files)
-hotspots analyze . --mode snapshot
+# Default: touch, churn and recency are computed
+hotspots analyze .
 
-# Full per-function precision (slower cold start, cached after first run)
-hotspots analyze . --mode snapshot --touch-mode per-function
-
-# File-level only (fastest, disables per-function cache)
-hotspots analyze . --mode snapshot --touch-mode file
-
-# Explicit hybrid threshold (file-level first, per-function for files with touch_count_30d >= N)
-hotspots analyze . --mode snapshot --touch-mode hybrid:10
-
-# Skip all git I/O (for very large repos, 50k+ functions)
-hotspots analyze . --mode snapshot --touch-mode none
-```
-
-`--per-function-touches`, `--no-per-function-touches`, `--hybrid-touches N`, and `--skip-touch-metrics` still work as deprecated aliases for the values above, but print a warning — prefer `--touch-mode` in new scripts and CI configs.
-
-Per-function touch results are cached in `.hotspots/touch-cache.json.zst`. First run on a new commit is slow; subsequent runs are fast.
-
-Not sure which mode a repo needs? `hotspots estimate <path> --budget-seconds N` projects `--touch-mode per-function`'s wall-clock cost from a real function count before you commit to a full run, and recommends a mode against your budget — see [REFERENCE.md](REFERENCE.md#hotspots-estimate-path).
-
-Configure in `.hotspotsrc.json`:
-```json
-{
-  "per_function_touches": false,
-  "hybrid_touch_threshold": 5
-}
+# Skip all git I/O (benchmarking, or very large repos) — an env var now, not a flag
+HOTSPOTS_SKIP_TOUCH_METRICS=1 hotspots analyze .
 ```
 
 ## Snapshot Management
 
+This used to be the standalone `hotspots prune` command; it's the `--prune` flag on
+`analyze` now:
+
 ```bash
 # Prune snapshots for deleted/force-pushed branches
-hotspots prune --unreachable --dry-run
-hotspots prune --unreachable --older-than 30
+hotspots analyze --prune --unreachable --dry-run
+hotspots analyze --prune --unreachable --older-than 30
 
-# Compact snapshot storage
-hotspots compact --level 0
-
-# Analyze trends across snapshot history
-hotspots trends .
-hotspots trends . --window 20 --top 10 --format text
+# Compact snapshot storage (1 = deltas between snapshots, 2 = keep only band changes)
+hotspots analyze --prune --compact 1 --dry-run
+hotspots analyze --prune --compact 1
 ```
-
-`hotspots trends` reports risk velocities (LRS change per snapshot), hotspot stability (consistent top-K presence), and refactor effectiveness (sustained LRS reduction).
-
-## Upgrading
-
-```bash
-hotspots upgrade
-```
-
-Checks the latest GitHub release against the running version. If a newer version exists, it prints the install command matching how this binary was installed (`cargo install`, `npm install -g`, or `brew upgrade`). It only reports — it does not replace the binary itself.
-
-Every `hotspots` command also does this check passively: it prints a one-line notice to stderr before any other command output when a newer version is available. The check is cached at `~/.hotspots/update_check.json` and only re-queries GitHub once every 24 hours, so most runs make no network call.
 
 ## Training a Repo-Specific Ranker
 
 By default, hotspots ranks by LRS. Training fits a model from your repo's bug-fix history to re-rank based on which structural features actually predict bugs in *your* codebase.
 
 ```bash
-# File-level labels (fast)
+# File-level labels (fast); always runs a pre-flight screen and a post-training P@K eval
 hotspots train .
 
 # Blame-based function-level labels (more precise, slower)
 hotspots train . --blame
-
-# Train and immediately check whether the model is better than base LRS
-hotspots train . --blame --eval
 ```
 
-Example `--eval` output:
+There is no `--eval` flag — the P@K report always prints after a successful training run:
 ```
 P@K evaluation (365-day fix-label window):
   K      P@K      base_rate
@@ -541,7 +486,7 @@ P@K evaluation (365-day fix-label window):
 
 If `P@K` is well above `base_rate`, apply the model. If `P@K ≈ base_rate`, skip it — the default LRS ranking is just as good.
 
-Once `.hotspots/ranker.json` exists, every `hotspots analyze` loads it automatically, re-scores triage quadrants, and prints which model class is in effect:
+Once `.hotspots/ranker.json` exists, every `hotspots analyze` loads it automatically, and prints which model class is in effect:
 
 ```
 hotspots: using trained ranker (model class: Ridge)
@@ -549,11 +494,7 @@ hotspots: using trained ranker (model class: Ridge)
 
 Training requires: ≥ 50 functions in snapshot, ≥ 5 positive and ≥ 10 negative labels from fix commits. Fix keywords: `fix:`, `bug`, `patch`, `hotfix`, `regression`, `defect`.
 
-Training is most valuable on repos with 1+ year of history, recognizable fix-commit conventions, and bug clusters in specific files. Use `--screen` to check suitability before fitting:
-
-```bash
-hotspots train . --screen   # check only, no model written
-```
+Training is most valuable on repos with 1+ year of history, recognizable fix-commit conventions, and bug clusters in specific files. There is no `--screen` flag to check suitability separately — every `train` run screens the repo first and aborts with `SKIP_FT` before fitting anything if the signal is too flat.
 
 ### Ridge vs. RandomForest: automatic model class selection
 
@@ -598,40 +539,119 @@ repo, so you always know which kind of model produced your rankings.
 
 ```bash
 # Agent-optimized snapshot JSON (triage buckets + action text)
-hotspots analyze . --mode snapshot --format json
+hotspots analyze . --format json
 
 # Flat array for tooling that expects a complete function list
-hotspots analyze . --mode snapshot --format json --all-functions
+hotspots analyze . --format json --all-functions
 
-# Delta for PR review context
-hotspots analyze . --mode delta --format json
+# Diff for PR review context
+hotspots diff --auto-analyze --format json
 
 # Pipe critical functions to Claude/Cursor/Copilot
 hotspots analyze src/ --format json | jq '.functions[] | select(.lrs > 9)'
+
+# Print the dense, machine-readable agent contract (flags, JSON shape, exit codes)
+hotspots analyze --help-agent
 ```
 
-## Hook Templates
+## Hooks and CI templates
+
+Policy checks run via `diff --auto-analyze --policy`, which compares against the auto-detected
+merge-base. Seed a baseline first, otherwise `--auto-analyze` has to build it on the fly:
 
 ```bash
-# Print pre-commit and CI hook templates
-hotspots init --hooks
+hotspots analyze .
 ```
 
-Seed a baseline snapshot first:
-```bash
-hotspots analyze . --mode snapshot
-hotspots init --hooks   # copy the hook template, install it
+**Pre-push hook, with the pre-commit framework** (`.pre-commit-config.yaml`):
+
+```yaml
+repos:
+  - repo: local
+    hooks:
+      - id: hotspots
+        name: hotspots risk check
+        language: system
+        entry: hotspots diff --auto-analyze --policy --format text
+        pass_filenames: false
+        stages: [pre-push]
+```
+
+**Pre-push hook, plain shell** (save as `.git/hooks/pre-push`, then `chmod +x`):
+
+```sh
+#!/usr/bin/env sh
+set -e
+hotspots diff --auto-analyze --policy --format text
+```
+
+**GitHub Actions** (`.github/workflows/hotspots.yml`). A push to the main branch builds and
+caches the baseline snapshot; a pull request restores the base commit's snapshot and gates
+on the delta. The first PR has no baseline yet and skips policy; gating starts once a
+main-branch snapshot is cached.
+
+```yaml
+name: Hotspots
+
+on:
+  pull_request:
+  push:
+    branches:
+      - main
+      - master
+
+permissions:
+  contents: read
+
+jobs:
+  hotspots:
+    name: Analyze code hotspots
+    runs-on: ubuntu-latest
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+
+      - name: Install Hotspots CLI
+        run: |
+          curl -fsSL https://raw.githubusercontent.com/Stephen-Collins-tech/hotspots/main/install.sh | sh
+          echo "$HOME/.local/bin" >> "$GITHUB_PATH"
+
+      # On push-to-main we save the snapshot under hotspots-{sha}.
+      # On a PR we restore the snapshot for the base-branch commit so that
+      # `diff` has a baseline to compare against.
+      - name: Restore snapshot cache
+        uses: actions/cache@v4
+        with:
+          path: .hotspots/
+          key: hotspots-${{ github.sha }}
+          restore-keys: |
+            hotspots-${{ github.event.pull_request.base.sha }}
+            hotspots-
+
+      - name: Analyze (snapshot on main, diff on PR)
+        run: |
+          if [ "${{ github.event_name }}" = "pull_request" ]; then
+            hotspots diff --auto-analyze --policy
+          else
+            # text format requires --explain (or --level) when not --format
+            # json/html/sarif; the snapshot is persisted to .hotspots/ either way.
+            hotspots analyze . --format json > /dev/null
+          fi
 ```
 
 ## Troubleshooting
 
 **`"snapshot already exists and differs"`** — regenerate with `--force`.
 
-**`"no parent snapshot found"` in delta mode** — run `hotspots analyze . --mode snapshot` on the parent commit first.
+**`"no snapshot found for ref ..."` from `diff`** — run `hotspots analyze .` on
+that ref first, or pass `--auto-analyze` to generate it on the fly.
 
 **`"failed to extract git context"`** — must be run inside a git repository.
 
-**Snapshot mode text output requires `--explain` or `--level`** — text format in snapshot mode without one of these flags is an error.
+**Text format without `--explain` is not supported** — `--format text` needs `--explain` or `--level file`; use `--format json` if you don't want either.
 
 **`--no-persist` and `--force` are mutually exclusive** — pick one.
 
