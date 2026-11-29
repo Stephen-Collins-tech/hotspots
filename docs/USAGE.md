@@ -494,6 +494,12 @@ hotspots: using trained ranker (model class: Ridge)
 
 Training requires: ≥ 50 functions in snapshot, ≥ 5 positive and ≥ 10 negative labels from fix commits. Fix keywords: `fix:`, `bug`, `patch`, `hotfix`, `regression`, `defect`.
 
+When no ranker is loaded yet and a repo clears these same thresholds, `hotspots analyze` prints a one-line hint pointing at `train` (suppress with `--no-hints`):
+```
+hint: this repo has enough fix-commit history to train a repo-specific ranker — run `hotspots train .` to check if it beats the default ranking
+```
+Clearing the thresholds means training is *possible*, not that it will help — check the P@K vs. base_rate output above before relying on it. The label check behind the hint is cached per-commit in `.hotspots/train_hint_cache.json` so repeated `analyze` runs don't repeat the fix-commit history scan.
+
 Training is most valuable on repos with 1+ year of history, recognizable fix-commit conventions, and bug clusters in specific files. There is no `--screen` flag to check suitability separately — every `train` run screens the repo first and aborts with `SKIP_FT` before fitting anything if the signal is too flat.
 
 ### Ridge vs. RandomForest: automatic model class selection

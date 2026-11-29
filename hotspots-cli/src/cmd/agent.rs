@@ -46,6 +46,7 @@ Flags (see docs/REFERENCE.md \"hotspots analyze <path>\" for the full table and 
   --no-persist        skip writing the snapshot to disk (persisted by default)
   --force / -f        overwrite an existing snapshot
   --cold-start        Gini-gated ranking strategy for repos with no fix-commit label history
+  --no-hints          Suppress informational stderr hints (e.g. the train-eligibility hint)
 
 Absorbed subcommands, now flags on `analyze` instead of their own verbs:
   --files a,b,c / --diff / --staged / --ownership   ownership-risk report for a file set (was
