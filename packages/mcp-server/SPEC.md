@@ -153,9 +153,9 @@ in this package.
 
 ### 2. `hotspots_analyze`
 
-Wraps `hotspots analyze <path> --mode snapshot --format json`. Use this to get the current
-risk triage (CRITICAL/HIGH/WATCH/OK buckets) for a repo or subtree before or during agent
-work on it.
+Wraps `hotspots analyze <path> --format json`. Use this to get the current risk triage
+(active/quiet activity-tier buckets, each with a count and top functions by `activity_risk`)
+for a repo or subtree before or during agent work on it.
 
 **Input schema:**
 ```typescript
@@ -163,16 +163,15 @@ work on it.
   path: string;
   minLrs?: number;            // --min-lrs
   allFunctions?: boolean;     // --all-functions (flat array instead of triage buckets)
-  touchMode?: 'auto' | 'per-function' | 'file' | 'hybrid' | 'none'; // --touch-mode (hybrid:N not exposed in v1 — see Open questions)
   coldStart?: boolean;        // --cold-start
 }
 ```
-Do not expose `--mode delta`, `--explain`, `--level`, `--format` other than `json`, `--force`,
-`--no-persist`, `--output`, or any of the deprecated touch-mode flags through this tool —
-v1 scope is snapshot-mode JSON only, matching the "agent-optimized" framing already in
-`docs/USAGE.md`. If `--mode delta` support turns out to be wanted, that's a v2 tool
-(`hotspots_diff`, distinct from `hotspots_policy_check` below), not an option bag on this
-one.
+Do not expose `--explain`, `--level`, `--format` other than `json`, `--force`,
+`--no-persist`, or `--output` through this tool — v1 scope is snapshot-mode JSON only,
+matching the "agent-optimized" framing already in `docs/USAGE.md`. `--mode` and
+`--touch-mode` no longer exist on the CLI (removed/absorbed by 4.0.0), so there is nothing
+to gate here either. If `hotspots diff` support turns out to be wanted beyond
+`hotspots_policy_check` below, that's its own tool, not an option bag on this one.
 
 **Output:** the snapshot JSON envelope as-is (triage buckets by default, flat array if
 `allFunctions`). Reuse `HotspotsOutput` from `@hotspots/types` as the TS return type if its
@@ -294,7 +293,7 @@ CREATE INDEX IF NOT EXISTS idx_samples_repo_tool_time
 `output_json` blob on every query. Shape, by tool:
 - `coordinate`: `{ fileCount: number, concentratedCount: number }` (count of
   `knowledge_mode === "concentrated"` entries)
-- `analyze`: `{ criticalCount: number, highCount: number, watchCount: number, okCount: number, maxLrs: number }`
+- `analyze`: `{ activeCount: number, quietCount: number, maxLrs: number }`
 - `policy_check`: `{ blockingViolations: number, warnings: number }`
 
 **Migrations:** use a simple `user_version` PRAGMA check in `db.ts` — on connect, if
@@ -400,16 +399,19 @@ list of SQL files if `user_version` is behind."
 
 ### Resolutions (from the implementation)
 
-1. `schema_version` is `5` for `coordinate`, snapshot and diff JSON (hotspots 2.2.0). Nothing in
-   the package hardcodes it; only a test asserts it for `coordinate`.
+1. `schema_version` was `5` at v1 implementation time (hotspots 2.2.0); current main is schema
+   version `6`. Nothing in the package hardcodes it; only a test asserts it for `coordinate`
+   (kept in sync with whatever the CLI it's tested against actually emits).
 2. `output_json` is stored uncompressed; `summary_json` drives trends. Documented in the README.
-3. `hybrid:N` is not exposed; N stays at the CLI default.
+3. Moot: `--touch-mode` (and `hybrid:N` within it) no longer exists on the CLI as of 4.0.0.
 4. Own small client (`src/cli-client.ts`): the ai-agents client is analyze-only and not in a
    published package. Error class names are identical.
 5. `coordinate` defaults to `.`; `analyze` has no default (path required), so the tool requires it.
-6. Snapshot triage buckets are `fire`/`debt`/`watch`/`ok`, not CRITICAL/HIGH/WATCH/OK; they are
-   stored as `criticalCount`/`highCount`/`watchCount`/`okCount`. Default triage lists top
-   functions only for non-ok buckets, so `maxLrs` covers listed functions. `hotspots_analyze`
-   passes `--no-persist` internally (snapshots are immutable per commit).
+6. Snapshot triage buckets were `fire`/`debt`/`watch`/`ok` at v1 implementation time, stored as
+   `criticalCount`/`highCount`/`watchCount`/`okCount`. The CLI later replaced the four
+   complexity-banded buckets with a two-bucket activity tier, `active`/`quiet` (see "Activity
+   tier" in `docs/REFERENCE.md`); this package now stores `activeCount`/`quietCount`. Default
+   triage lists top functions for both buckets, so `maxLrs` covers listed functions.
+   `hotspots_analyze` passes `--no-persist` internally (snapshots are immutable per commit).
 7. `packages/types` was not touched and not used for the return types: the tools pass CLI JSON
    through untyped, and `HotspotsOutput` was not checked for staleness.

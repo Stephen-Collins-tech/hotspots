@@ -28,8 +28,9 @@ export class HotspotsExecutionError extends Error {
   }
 }
 
-/** Oldest CLI the server supports: `analyze --blend-churn` shipped in 2.4.0. */
-export const MIN_HOTSPOTS_VERSION = '2.4.0';
+/** Oldest CLI the server supports: `hotspots coordinate` was absorbed into `analyze`'s
+ * ownership-risk flags and `analyze --mode` was removed by 4.0.0. */
+export const MIN_HOTSPOTS_VERSION = '4.0.0';
 
 export class HotspotsVersionError extends Error {
   constructor(message: string) {

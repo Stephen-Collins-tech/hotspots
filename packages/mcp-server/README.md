@@ -8,7 +8,8 @@ Read-only with respect to the analyzed codebase. No network calls.
 
 ## Install
 
-Requires Node 18+ and **hotspots CLI 2.4.0 or newer** (`--blend-churn` shipped in 2.4.0; see the
+Requires Node 18+ and **hotspots CLI 4.0.0 or newer** (`hotspots coordinate` was absorbed into
+`analyze`'s ownership-risk flags and `analyze --mode` was removed by 4.0.0; see the
 [install guide](../../README.md)). The server checks `hotspots --version` on first use and returns
 an error for an older binary.
 
@@ -38,15 +39,14 @@ The binary is resolved from `HOTSPOTS_PATH` if set, otherwise `hotspots` on `PAT
 
 ## Tools
 
-| `hotspots_review_brief` | **Lead tool.** A short ranked shortlist (default 5, max 10) of files, with the heaviest function, a human should look at first. One plain reason each (complexity, recent churn, ownership). Blends churn by default (`blendChurn: false` to turn off). The agent is told to present it to you, not act on it. |
+| `hotspots_review_brief` | **Lead tool.** A short ranked shortlist (default 5, max 10) of files, with the heaviest function, a human should look at first. One plain reason each (complexity, ownership). Ranked by complexity-based file risk. The agent is told to present it to you, not act on it. |
 | `hotspots_coordinate` | Ownership companion: author count, entropy, newcomer rate, concentrated knowledge. Give exactly one of `files`, `staged`, `diff`. |
-| `hotspots_analyze` | Snapshot risk triage (fire / debt / watch / ok). Options: `minLrs`, `allFunctions`, `touchMode`, `coldStart`, `blendChurn` (adds `churn_percentile` and `file_risk_score_blended` to `architecture.file_risk`, plus a top-level `blended_file_ranking`). |
+| `hotspots_analyze` | Snapshot risk triage (active / quiet activity tiers). Options: `minLrs`, `allFunctions`, `coldStart`. |
 | `hotspots_sample_history` | Recent sample-log rows, newest first. Filters: `tool`, `repoPath`, `limit` (default 20, max 500), `since`. |
 | `hotspots_sample_trends` | Rising/falling/flat trend over the latest samples (`window`, default 10). Optional `file`. |
 | `hotspots_policy_check` | Not registered by default. Set `HOTSPOTS_MCP_POLICY_CHECK=1` to enable `hotspots diff <base> <head> --policy`; exit 1 means blocking violations. |
 
-The brief describes where to look, never what to change. `--blend-churn` is opt-in in the CLI and is
-not predicted to help every repo; use `blendChurn: false` if the plain ranking reads better for yours.
+The brief describes where to look, never what to change.
 
 `hotspots_analyze` passes `--no-persist` internally: snapshots are immutable per commit, so
 without it a second sample of the same commit would fail. The sample log is this tool's record.
@@ -62,9 +62,8 @@ Rows hold the tool input, the full output, and a small `summary_json` used for t
 Outputs are stored as uncompressed JSON: `summary_json` is the source for trend queries, and
 SQLite handles the size fine for local use. To reset the log, delete `.hotspots/mcp-samples.db*`.
 
-Analyze summaries map the CLI triage buckets to the column names `criticalCount` (fire),
-`highCount` (debt), `watchCount` (watch), `okCount` (ok). `maxLrs` is the highest LRS among
-functions listed in the output; default triage lists top functions for fire/debt/watch only.
+Analyze summaries map the CLI triage buckets to the column names `activeCount` and
+`quietCount`. `maxLrs` is the highest LRS among functions listed in the output.
 
 ## Development
 

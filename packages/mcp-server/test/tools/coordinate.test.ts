@@ -33,9 +33,9 @@ describe.skipIf(!hasBinary)('coordinate integration', () => {
     const repo = makeFixtureRepo();
     const res = await handler({ path: repo, files: ['src/a.ts', 'src/b.ts'] });
     const cli = JSON.parse(execFileSync(process.env.HOTSPOTS_PATH || 'hotspots',
-      ['coordinate', repo, '--files', 'src/a.ts,src/b.ts'], { cwd: repo, encoding: 'utf8' }));
+      ['analyze', repo, '--files', 'src/a.ts,src/b.ts'], { cwd: repo, encoding: 'utf8' }));
     expect(JSON.parse(res.content[0].text)).toEqual(cli);
-    expect(cli.schema_version).toBe(5);
+    expect(cli.schema_version).toBe(6);
 
     const db = new Database(`${repo}/.hotspots/mcp-samples.db`, { readonly: true });
     const rows = db.prepare('SELECT * FROM samples').all() as any[];

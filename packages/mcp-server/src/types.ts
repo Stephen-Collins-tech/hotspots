@@ -18,10 +18,8 @@ export interface CoordinateSummary {
 }
 
 export interface AnalyzeSummary {
-  criticalCount: number;
-  highCount: number;
-  watchCount: number;
-  okCount: number;
+  activeCount: number;
+  quietCount: number;
   maxLrs: number;
 }
 

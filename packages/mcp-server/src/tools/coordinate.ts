@@ -41,14 +41,14 @@ export async function handler(raw: unknown): Promise<ToolResult> {
 
   const path = absPath(input.path ?? '.');
   if (!existsSync(path)) return fail(`Path does not exist: ${path}`);
-  const args = ['coordinate', path];
+  const args = ['analyze', path];
   if (input.files) args.push('--files', input.files.join(','));
   if (input.staged) args.push('--staged');
   if (input.diff !== undefined) args.push('--diff');
 
   const res = await runHotspots(args, { cwd: path, input: input.diff });
   if (res.json === undefined) {
-    return fail(`hotspots coordinate exited ${res.exitCode}: ${res.stderr.trim()}`);
+    return fail(`hotspots analyze (ownership) exited ${res.exitCode}: ${res.stderr.trim()}`);
   }
   await recordSample({
     tool: 'coordinate',

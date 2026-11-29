@@ -16,8 +16,8 @@ function seed(rows: { tool: string; at: string; summary: object; output?: object
 }
 const analyzeAt = (n: number, maxLrs: number, file?: string) => ({
   tool: 'analyze', at: `2026-01-0${n}T00:00:00.000Z`,
-  summary: { criticalCount: 0, highCount: 0, watchCount: 1, okCount: 0, maxLrs },
-  output: { triage: { watch: { count: 1, top: [{ file: file ?? 'src/x.ts', lrs: maxLrs }] } } },
+  summary: { activeCount: 1, quietCount: 0, maxLrs },
+  output: { triage: { active: { count: 1, top: [{ file: file ?? 'src/x.ts', lrs: maxLrs }] } } },
 });
 const text = (r: any) => JSON.parse(r.content[0].text);
 
