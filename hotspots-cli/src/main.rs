@@ -67,9 +67,10 @@ enum Commands {
         #[arg(long)]
         no_persist: bool,
 
-        /// Output level for text format: file shows a ranked file risk table
-        #[arg(long, value_name = "LEVEL")]
-        level: Option<OutputLevel>,
+        /// Show a ranked file risk table instead of the default function-level table
+        /// (text format only)
+        #[arg(long)]
+        level_file: bool,
 
         /// Output all functions as a flat array (only valid with --format json).
         /// Note: `tier` is population-relative and can change run-to-run even when a
@@ -245,11 +246,6 @@ pub(crate) enum OutputFormat {
     Sarif,
 }
 
-#[derive(Clone, Copy, PartialEq, clap::ValueEnum)]
-pub(crate) enum OutputLevel {
-    File,
-}
-
 fn main() -> anyhow::Result<()> {
     let cli = Cli::parse();
 
@@ -268,7 +264,7 @@ fn main() -> anyhow::Result<()> {
             explain,
             force,
             no_persist,
-            level,
+            level_file,
             all_functions,
             source_url,
             html_output,
@@ -296,7 +292,7 @@ fn main() -> anyhow::Result<()> {
             explain,
             force,
             no_persist,
-            level,
+            level_file,
             all_functions,
             source_url,
             html_output,

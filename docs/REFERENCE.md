@@ -26,7 +26,7 @@ used to be `--mode snapshot` (the only mode that survived #375's removal of `--m
 | `--html-output PATH` | — | Also write the HTML report from the same analysis (with a non-html `--format`). Saves running a second full analysis when you want JSON and HTML for one commit; on large repos that second pass is roughly as costly as the first |
 | `--source-url URL` | — | URL of the written analysis post to link from the HTML report (HTML format only) |
 | `--explain` | off | Per-function risk breakdown + phrase-table explanations for CRITICAL/HIGH when a trained ranker is active (text format only) |
-| `--level` | — | `file` aggregate view (ranked file risk table) (text format only) |
+| `--level-file` | off | Ranked file risk table instead of the per-function table (text format only) |
 | `--force` | off | Overwrite existing snapshot |
 | `--no-persist` | off | Skip writing snapshot to disk (persisted by default) |
 | `--all-functions` | off | Output flat array instead of triage buckets (JSON format only) |
@@ -66,9 +66,9 @@ used to be `--mode snapshot` (the only mode that survived #375's removal of `--m
 | `--help-agent [analyze\|diff]` | Print the machine-readable agent contract instead of analyzing |
 
 **Notes:**
-- `--explain` and `--level` are mutually exclusive
+- `--explain` and `--level-file` are mutually exclusive
 - `--force` and `--no-persist` are mutually exclusive
-- Text format requires `--explain` or `--level`
+- Text format requires `--explain` or `--level-file`
 - `--cold-start`, `--axes`, `--prune`, `--show-config`/`--validate-config`, `--help-agent`, and
   the ownership-risk flags (`--files`/`--diff`/`--staged`/`--ownership`) are all mutually
   exclusive with each other and with a plain analysis

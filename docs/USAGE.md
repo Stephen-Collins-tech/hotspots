@@ -10,7 +10,7 @@ hotspots analyze src/ --explain --top 10              # human-readable, with ris
 hotspots analyze src/ --format json | jq '.functions[] | select(.band=="critical")'
 ```
 
-Text format needs `--explain` or `--level file` (plain text output without either is an
+Text format needs `--explain` or `--level-file` (plain text output without either is an
 error — see [Troubleshooting](#troubleshooting)); `--format json`/`html`/`sarif` need
 neither.
 
@@ -42,7 +42,7 @@ Snapshots are stored as `.hotspots/snapshots/<commit-sha>.json.zst` and are immu
 
 ```bash
 # File-level risk table (ranked by composite file_risk_score)
-hotspots analyze . --format text --level file
+hotspots analyze . --format text --level-file
 ```
 
 File risk score = `max_cc×0.4 + avg_cc×0.3 + log2(fn_count+1)×0.2`.
@@ -340,7 +340,7 @@ hotspots:
 
 ```bash
 hotspots analyze . --format text --explain  # with per-function detail
-hotspots analyze . --format text --level file
+hotspots analyze . --format text --level-file
 ```
 
 Color-coded by risk band (critical=red, high=yellow, moderate=blue, low=green). Disable: `NO_COLOR=1 hotspots analyze ...`.
@@ -636,7 +636,7 @@ jobs:
           if [ "${{ github.event_name }}" = "pull_request" ]; then
             hotspots diff --auto-analyze --policy
           else
-            # text format requires --explain (or --level) when not --format
+            # text format requires --explain (or --level-file) when not --format
             # json/html/sarif; the snapshot is persisted to .hotspots/ either way.
             hotspots analyze . --format json > /dev/null
           fi
@@ -651,8 +651,8 @@ that ref first, or pass `--auto-analyze` to generate it on the fly.
 
 **`"failed to extract git context"`** — must be run inside a git repository.
 
-**Text format without `--explain` is not supported** — `--format text` needs `--explain` or `--level file`; use `--format json` if you don't want either.
+**Text format without `--explain` is not supported** — `--format text` needs `--explain` or `--level-file`; use `--format json` if you don't want either.
 
 **`--no-persist` and `--force` are mutually exclusive** — pick one.
 
-**`--level` and `--explain` are mutually exclusive** — pick one.
+**`--level-file` and `--explain` are mutually exclusive** — pick one.
