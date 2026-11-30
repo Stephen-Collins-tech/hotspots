@@ -1,6 +1,6 @@
 use crate::output::explain;
 use crate::util::{find_repo_root, write_html_report};
-use crate::{OutputFormat, OutputLevel};
+use crate::OutputFormat;
 use anyhow::Context;
 use hotspots_core::gate::{check_gate_smoothed, GateConfig, GateVerdict};
 use hotspots_core::git;
@@ -19,7 +19,7 @@ pub(crate) struct AnalyzeArgs {
     pub explain: bool,
     pub force: bool,
     pub no_persist: bool,
-    pub level: Option<OutputLevel>,
+    pub level_file: bool,
     pub all_functions: bool,
     /// URL of the corresponding written analysis post, embedded as a banner in HTML output.
     pub source_url: Option<String>,
@@ -125,14 +125,14 @@ fn validate_html_output_flag(args: &AnalyzeArgs) -> anyhow::Result<()> {
 }
 
 fn validate_level_flag(args: &AnalyzeArgs) -> anyhow::Result<()> {
-    if args.level.is_none() {
+    if !args.level_file {
         return Ok(());
     }
     if !matches!(args.format, OutputFormat::Text) {
-        anyhow::bail!("--level is only valid with --format text");
+        anyhow::bail!("--level-file is only valid with --format text");
     }
     if args.explain {
-        anyhow::bail!("--level and --explain are mutually exclusive");
+        anyhow::bail!("--level-file and --explain are mutually exclusive");
     }
     Ok(())
 }
@@ -260,7 +260,7 @@ pub(crate) fn handle_analyze(args: AnalyzeArgs) -> anyhow::Result<()> {
         explain,
         force,
         no_persist,
-        level,
+        level_file,
         all_functions,
         source_url,
         html_output,
@@ -332,7 +332,7 @@ pub(crate) fn handle_analyze(args: AnalyzeArgs) -> anyhow::Result<()> {
             explain,
             force,
             no_persist,
-            level,
+            level_file,
             all_functions,
             source_url,
             html_output,
@@ -503,7 +503,7 @@ pub(crate) struct ModeOutputOptions {
     pub explain: bool,
     pub force: bool,
     pub no_persist: bool,
-    pub level: Option<OutputLevel>,
+    pub level_file: bool,
     pub all_functions: bool,
     pub source_url: Option<String>,
     pub html_output: Option<PathBuf>,
@@ -544,7 +544,7 @@ fn handle_snapshot_mode(
         explain,
         force,
         no_persist,
-        level,
+        level_file,
         all_functions,
         source_url,
         html_output,
@@ -558,8 +558,7 @@ fn handle_snapshot_mode(
     // Validate output-format compatibility before any persistence side effects
     // (snapshot::persist_snapshot / append_to_index below), so a command that's
     // going to bail out with an error leaves no durable state behind. See #222.
-    if matches!(format, OutputFormat::Text) && !explain && !matches!(level, Some(OutputLevel::File))
-    {
+    if matches!(format, OutputFormat::Text) && !explain && !level_file {
         anyhow::bail!(
             "text format without --explain is not supported (use --format json or add --explain)"
         );
@@ -648,7 +647,7 @@ fn handle_snapshot_mode(
         }
     }
 
-    apply_top_n(&mut snapshot, format, explain, level, top);
+    apply_top_n(&mut snapshot, format, explain, level_file, top);
 
     if let Some(html_path) = html_output {
         // Render from a copy: HTML attaches aggregates, which other formats must not carry.
@@ -659,7 +658,7 @@ fn handle_snapshot_mode(
             SnapshotOutputOpts {
                 format: OutputFormat::Html,
                 explain,
-                level,
+                level_file,
                 top,
                 total_function_count,
                 output: Some(html_path),
@@ -677,7 +676,7 @@ fn handle_snapshot_mode(
         SnapshotOutputOpts {
             format,
             explain,
-            level,
+            level_file,
             top,
             total_function_count,
             output,
@@ -694,7 +693,7 @@ fn handle_snapshot_mode(
 struct SnapshotOutputOpts {
     format: OutputFormat,
     explain: bool,
-    level: Option<OutputLevel>,
+    level_file: bool,
     top: Option<usize>,
     total_function_count: usize,
     output: Option<PathBuf>,
@@ -759,7 +758,7 @@ fn emit_text_output(
     opts: SnapshotOutputOpts,
 ) -> anyhow::Result<()> {
     let SnapshotOutputOpts {
-        level,
+        level_file,
         explain,
         top,
         total_function_count,
@@ -773,7 +772,7 @@ fn emit_text_output(
         co_change_window_days,
         co_change_min_count,
     );
-    if level == Some(OutputLevel::File) {
+    if level_file {
         explain::print_file_risk_output(&aggregates.file_risk, top)?;
     } else if explain {
         let color = std::io::stdout().is_terminal() && std::env::var_os("NO_COLOR").is_none();
@@ -848,10 +847,10 @@ fn apply_top_n(
     snapshot: &mut Snapshot,
     format: OutputFormat,
     explain: bool,
-    level: Option<OutputLevel>,
+    level_file: bool,
     top: Option<usize>,
 ) {
-    let is_aggregate_level = level == Some(OutputLevel::File);
+    let is_aggregate_level = level_file;
     let is_text = matches!(format, OutputFormat::Text);
     if !is_aggregate_level && (top.is_some() || (is_text && explain)) {
         snapshot.functions.sort_by(|a, b| {
@@ -1437,7 +1436,7 @@ mod validate_analyze_flags_tests {
             explain: false,
             force: false,
             no_persist: false,
-            level: None,
+            level_file: false,
             all_functions: false,
             source_url: None,
             html_output: None,
@@ -1516,19 +1515,19 @@ mod validate_analyze_flags_tests {
     #[test]
     fn level_requires_text_format_and_rejects_explain() {
         assert!(validate_analyze_flags(&AnalyzeArgs {
-            level: Some(OutputLevel::File),
+            level_file: true,
             format: OutputFormat::Json,
             ..base_args()
         })
         .is_err());
         assert!(validate_analyze_flags(&AnalyzeArgs {
-            level: Some(OutputLevel::File),
+            level_file: true,
             explain: true,
             ..base_args()
         })
         .is_err());
         assert!(validate_analyze_flags(&AnalyzeArgs {
-            level: Some(OutputLevel::File),
+            level_file: true,
             ..base_args()
         })
         .is_ok());

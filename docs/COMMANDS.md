@@ -54,7 +54,7 @@ code to a prior commit, optionally gating with `--policy`) are `diff`'s job, not
 **Options worth knowing.**
 
 - `--explain` adds a short reason next to each Critical or High function.
-- `--level file` shows a ranked table of files instead of functions.
+- `--level-file` shows a ranked table of files instead of functions.
 - `--axes` prints three separate rankings, Risk, Coupling and Ownership, instead of one
   merged list, because a file can be a problem for different reasons.
 - `--cold-start` ranks a repo that has too little bug-fix history to train on. It picks a

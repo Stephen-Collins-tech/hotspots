@@ -17,20 +17,11 @@ fn reason_suffix(reason: Option<&str>) -> String {
     }
 }
 
-#[derive(clap::Subcommand)]
 pub(crate) enum ConfigAction {
     /// Validate a config file without running analysis
-    Validate {
-        /// Path to config file (default: auto-discover from current directory)
-        #[arg(long)]
-        path: Option<std::path::PathBuf>,
-    },
+    Validate { path: Option<std::path::PathBuf> },
     /// Show the resolved configuration (merged defaults + config file)
-    Show {
-        /// Path to config file (default: auto-discover from current directory)
-        #[arg(long)]
-        path: Option<std::path::PathBuf>,
-    },
+    Show { path: Option<std::path::PathBuf> },
 }
 
 pub(crate) fn handle_config(action: ConfigAction) -> anyhow::Result<()> {
