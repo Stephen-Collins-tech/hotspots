@@ -586,19 +586,7 @@ fn handle_snapshot_mode(
     // in-memory scoring step now that partner_scores (from activity_risk) is
     // available. --skip-touch-metrics still must skip it, same as before.
     if let Some(dc_fetch) = dc_fetch {
-        use hotspots_core::trainer::{make_rel, repo_prefixes};
-        let (prefix_can, prefix_raw) = repo_prefixes(repo_root);
-        let partner_scores: std::collections::HashMap<String, f64> = snapshot
-            .functions
-            .iter()
-            .map(|f| {
-                let rel = make_rel(&f.file, &prefix_can, &prefix_raw);
-                (rel, f.activity_risk.unwrap_or(f.lrs))
-            })
-            .collect();
-        let (dc_scores, _jaccard) =
-            hotspots_core::coupling::finish_directed_coupling(&dc_fetch, &partner_scores);
-        snapshot.apply_directed_coupling_data(repo_root, &dc_scores);
+        apply_directed_coupling(repo_root, &mut snapshot, &dc_fetch);
     }
 
     if !pr_context.is_pr && !no_persist {
@@ -609,13 +597,8 @@ fn handle_snapshot_mode(
 
     let applied_model_class = apply_trained_ranker(repo_root, &mut snapshot);
     let ranker_applied = applied_model_class.is_some();
-
     if let Some(model_class) = &applied_model_class {
-        let label = match model_class {
-            hotspots_core::trainer::ModelClass::Ridge => "Ridge",
-            hotspots_core::trainer::ModelClass::RandomForest => "RandomForest",
-        };
-        eprintln!("hotspots: using trained ranker (model class: {label})");
+        log_ranker_applied(model_class);
     } else if !no_hints
         && hotspots_core::trainer::check_train_eligibility_cached(&snapshot, repo_root, 365)
     {
@@ -642,26 +625,24 @@ fn handle_snapshot_mode(
     // Inconclusive is silent — it fires on greenfield repos or non-conventional
     // commit histories and is not actionable.
     if !skip_gate {
-        let gate_verdict =
-            check_gate_smoothed(repo_root, &snapshot.functions, &GateConfig::default());
-        if let GateVerdict::Suppressed {
-            p_at_10, threshold, ..
-        } = &gate_verdict
-        {
-            if ranker_applied {
-                eprintln!(
-                    "hotspots: activity ranker P@10={p_at_10:.2} (< {threshold:.2}); using trained ranker instead."
-                );
-            } else {
-                eprintln!(
-                    "hotspots: warning: activity ranker P@10={p_at_10:.2} < {threshold:.2} — rankings may be misleading."
-                );
-                eprintln!("          Run `hotspots train` to fit a local ranker from this repo's fix history.");
-            }
-        }
+        warn_if_gate_suppressed(repo_root, &snapshot, ranker_applied);
     }
 
     apply_top_n(&mut snapshot, format, explain, level, top);
+
+    let output_opts = |format, output| SnapshotOutputOpts {
+        format,
+        explain,
+        level,
+        top,
+        total_function_count,
+        output,
+        co_change_window_days: hotspots_core::git::CO_CHANGE_WINDOW_DAYS,
+        co_change_min_count: hotspots_core::git::CO_CHANGE_MIN_COUNT,
+        all_functions,
+        source_url: source_url.clone(),
+        risk_thresholds: hotspots_core::risk::RiskThresholds::default(),
+    };
 
     if let Some(html_path) = html_output {
         // Render from a copy: HTML attaches aggregates, which other formats must not carry.
@@ -669,39 +650,61 @@ fn handle_snapshot_mode(
         emit_html_output(
             &mut html_snapshot,
             repo_root,
-            SnapshotOutputOpts {
-                format: OutputFormat::Html,
-                explain,
-                level,
-                top,
-                total_function_count,
-                output: Some(html_path),
-                co_change_window_days: hotspots_core::git::CO_CHANGE_WINDOW_DAYS,
-                co_change_min_count: hotspots_core::git::CO_CHANGE_MIN_COUNT,
-                all_functions,
-                source_url: source_url.clone(),
-                risk_thresholds: hotspots_core::risk::RiskThresholds::default(),
-            },
+            output_opts(OutputFormat::Html, Some(html_path)),
         )?;
     }
 
-    emit_snapshot_output(
-        &mut snapshot,
-        SnapshotOutputOpts {
-            format,
-            explain,
-            level,
-            top,
-            total_function_count,
-            output,
-            co_change_window_days: hotspots_core::git::CO_CHANGE_WINDOW_DAYS,
-            co_change_min_count: hotspots_core::git::CO_CHANGE_MIN_COUNT,
-            all_functions,
-            source_url: source_url.clone(),
-            risk_thresholds: hotspots_core::risk::RiskThresholds::default(),
-        },
-        repo_root,
-    )
+    emit_snapshot_output(&mut snapshot, output_opts(format, output), repo_root)
+}
+
+fn apply_directed_coupling(
+    repo_root: &Path,
+    snapshot: &mut Snapshot,
+    dc_fetch: &hotspots_core::coupling::DirectedCouplingFetch,
+) {
+    use hotspots_core::trainer::{make_rel, repo_prefixes};
+    let (prefix_can, prefix_raw) = repo_prefixes(repo_root);
+    let partner_scores: std::collections::HashMap<String, f64> = snapshot
+        .functions
+        .iter()
+        .map(|f| {
+            let rel = make_rel(&f.file, &prefix_can, &prefix_raw);
+            (rel, f.activity_risk.unwrap_or(f.lrs))
+        })
+        .collect();
+    let (dc_scores, _jaccard) =
+        hotspots_core::coupling::finish_directed_coupling(dc_fetch, &partner_scores);
+    snapshot.apply_directed_coupling_data(repo_root, &dc_scores);
+}
+
+fn log_ranker_applied(model_class: &hotspots_core::trainer::ModelClass) {
+    let label = match model_class {
+        hotspots_core::trainer::ModelClass::Ridge => "Ridge",
+        hotspots_core::trainer::ModelClass::RandomForest => "RandomForest",
+    };
+    eprintln!("hotspots: using trained ranker (model class: {label})");
+}
+
+fn warn_if_gate_suppressed(repo_root: &Path, snapshot: &Snapshot, ranker_applied: bool) {
+    let gate_verdict = check_gate_smoothed(repo_root, &snapshot.functions, &GateConfig::default());
+    let GateVerdict::Suppressed {
+        p_at_10, threshold, ..
+    } = &gate_verdict
+    else {
+        return;
+    };
+    if ranker_applied {
+        eprintln!(
+            "hotspots: activity ranker P@10={p_at_10:.2} (< {threshold:.2}); using trained ranker instead."
+        );
+    } else {
+        eprintln!(
+            "hotspots: warning: activity ranker P@10={p_at_10:.2} < {threshold:.2} — rankings may be misleading."
+        );
+        eprintln!(
+            "          Run `hotspots train` to fit a local ranker from this repo's fix history."
+        );
+    }
 }
 
 struct SnapshotOutputOpts {
