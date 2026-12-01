@@ -440,6 +440,24 @@ fn save_eligibility_cache(path: &Path, cache: &EligibilityCache) {
     }
 }
 
+/// Whether `file` was touched by a fix commit, matching on the normalized path or a suffix
+/// (snapshot paths may carry an absolute/relative prefix `fix_files`'s repo-relative paths don't).
+fn is_fix_touched(file: &str, fix_files: &HashSet<String>) -> bool {
+    let file_norm = file.replace('\\', "/");
+    fix_files.contains(&file_norm) || fix_files.iter().any(|ff| file_norm.ends_with(ff.as_str()))
+}
+
+/// Same label-count gate `train()` itself uses, given an already-collected fix-file set.
+fn clears_label_thresholds(snapshot: &Snapshot, fix_files: &HashSet<String>) -> bool {
+    let n_pos = snapshot
+        .functions
+        .iter()
+        .filter(|f| is_fix_touched(&f.file, fix_files))
+        .count();
+    let n_neg = snapshot.functions.len() - n_pos;
+    n_pos >= MIN_ELIGIBLE_POSITIVE_LABELS && n_neg >= MIN_ELIGIBLE_NEGATIVE_LABELS
+}
+
 /// Cheaply check whether `snapshot` clears `train`'s eligibility gate (same
 /// thresholds `train()` itself uses: at least [`MIN_ELIGIBLE_FUNCTIONS`] functions and
 /// at least [`MIN_ELIGIBLE_POSITIVE_LABELS`] positive / [`MIN_ELIGIBLE_NEGATIVE_LABELS`]
@@ -473,21 +491,9 @@ pub fn check_train_eligibility_cached(
         }
     }
 
-    let eligible = (|| -> Result<bool> {
-        let fix_files = collect_fix_files(repo_root, window_days, None)?;
-        let n_pos = snapshot
-            .functions
-            .iter()
-            .filter(|f| {
-                let file_norm = f.file.replace('\\', "/");
-                fix_files.contains(&file_norm)
-                    || fix_files.iter().any(|ff| file_norm.ends_with(ff.as_str()))
-            })
-            .count();
-        let n_neg = snapshot.functions.len() - n_pos;
-        Ok(n_pos >= MIN_ELIGIBLE_POSITIVE_LABELS && n_neg >= MIN_ELIGIBLE_NEGATIVE_LABELS)
-    })()
-    .unwrap_or(false);
+    let eligible = collect_fix_files(repo_root, window_days, None)
+        .map(|fix_files| clears_label_thresholds(snapshot, &fix_files))
+        .unwrap_or(false);
 
     if !head_sha.is_empty() {
         save_eligibility_cache(&cache_path, &EligibilityCache { head_sha, eligible });
