@@ -815,12 +815,18 @@ fn parse_hunk_header(hunk: &str) -> Option<(Vec<u32>, Vec<u32>)> {
 /// LRS-weighted composite tried, including `pr_risk_score` itself (none of 20 tested variants
 /// beat this size-matched baseline).
 ///
-/// For each New/Modified function, counts new-file changed lines inside its `[line, line+loc-1]`
-/// span (using the head snapshot's line numbers, since that's the version those lines exist in).
-/// For each Deleted function, counts old-file changed lines inside its base-snapshot span. This
-/// mirrors the evaluated method (restricted to functions overlapping a changed
-/// hunk) using whichever side of the diff a function's lines actually exist on, avoiding
-/// double-counting between the old/new line sets for the same function.
+/// Population is purely diff-overlap, not delta/metric-gated: every function in the head
+/// snapshot whose `[line, line+loc-1]` span overlaps a new-side changed line counts, whether
+/// or not its LRS/metrics moved at all (a pure rename, a reformat, a comment edit). This
+/// mirrors `hotspots-research`'s `score_prs.py` (`changed_lines`/`overlaps`), the reference
+/// implementation this metric was validated against — that script gates inclusion on diff
+/// overlap alone, never on whether a function's LRS delta is nonzero, so this must not
+/// either. An earlier version of this function instead iterated `deltas` (which
+/// `functions_differ` gates on metric equality, dropping any function whose body changed
+/// without moving `cc`/`nd`/`fo`/`ns`/`lrs`/`band`) and separately counted deleted functions'
+/// old-side lines — both diverged from the validated method and were dropped here; a
+/// metric-neutral rename/reformat PR was undercounted under the old behavior because its
+/// touched functions never entered `deltas` at all.
 ///
 /// Function spans are estimated as `[line, line + loc - 1]`, the same approximation used in our
 /// evaluation, where the CLI gives start line and `loc`, not end line — this can
@@ -829,14 +835,9 @@ fn parse_hunk_header(hunk: &str) -> Option<(Vec<u32>, Vec<u32>)> {
 /// already reports, not a new approximation invented for this feature.
 pub fn compute_fn_changed_lines(
     repo_root: &Path,
-    deltas: &[crate::delta::FunctionDeltaEntry],
     head_snapshot: &crate::snapshot::Snapshot,
-    base_snapshot: &crate::snapshot::Snapshot,
     diff_lines: &std::collections::HashMap<String, DiffLineSet>,
 ) -> usize {
-    use crate::delta::FunctionStatus;
-    use std::collections::HashMap;
-
     // FunctionSnapshot.file is absolute; diff_lines is keyed by the repo-relative path git
     // diff prints (`+++ b/<path>`). Same abs->rel conversion this crate already uses
     // elsewhere (e.g. snapshot.rs's touch-metrics file matching) — without it every lookup
@@ -849,42 +850,14 @@ pub fn compute_fn_changed_lines(
             .unwrap_or_else(|_| abs.to_string())
     };
 
-    let head_by_id: HashMap<&str, &crate::snapshot::FunctionSnapshot> = head_snapshot
-        .functions
-        .iter()
-        .map(|f| (f.function_id.as_str(), f))
-        .collect();
-    let base_by_id: HashMap<&str, &crate::snapshot::FunctionSnapshot> = base_snapshot
-        .functions
-        .iter()
-        .map(|f| (f.function_id.as_str(), f))
-        .collect();
-
     let mut total = 0usize;
-    for entry in deltas {
-        let (snapshot_func, side_lines) = match entry.status {
-            FunctionStatus::New | FunctionStatus::Modified => {
-                let func = head_by_id.get(entry.function_id.as_str());
-                let lines = func
-                    .and_then(|f| diff_lines.get(&rel(&f.file)))
-                    .map(|d| &d.new_lines);
-                (func, lines)
-            }
-            FunctionStatus::Deleted => {
-                let func = base_by_id.get(entry.function_id.as_str());
-                let lines = func
-                    .and_then(|f| diff_lines.get(&rel(&f.file)))
-                    .map(|d| &d.old_lines);
-                (func, lines)
-            }
-            FunctionStatus::Unchanged => continue,
-        };
-        let (Some(func), Some(lines)) = (snapshot_func, side_lines) else {
+    for func in &head_snapshot.functions {
+        let Some(lines) = diff_lines.get(&rel(&func.file)) else {
             continue;
         };
         let start = func.line;
         let end = start + func.metrics.loc.saturating_sub(1);
-        total += lines.range(start..=end).count();
+        total += lines.new_lines.range(start..=end).count();
     }
     total
 }
@@ -1654,28 +1627,11 @@ index 3333333..4444444 100644
         }
     }
 
-    fn make_delta_entry(
-        id: &str,
-        status: crate::delta::FunctionStatus,
-    ) -> crate::delta::FunctionDeltaEntry {
-        crate::delta::FunctionDeltaEntry {
-            function_id: id.to_string(),
-            status,
-            before: None,
-            after: None,
-            delta: None,
-            band_transition: None,
-            suppression_reason: None,
-            rename_hint: None,
-        }
-    }
-
     #[test]
     fn fn_changed_lines_counts_new_function_lines_from_new_side() {
         // Function spans lines 10..=14 (line=10, loc=5) in the head snapshot; new-side diff
         // touched lines 12 and 20 — only 12 falls inside the span.
         let head = make_snapshot(vec![make_fn_snapshot("f.rs::foo", "f.rs", 10, 5)]);
-        let base = make_snapshot(vec![]);
         let mut diff_lines = std::collections::HashMap::new();
         diff_lines.insert(
             "f.rs".to_string(),
@@ -1684,44 +1640,19 @@ index 3333333..4444444 100644
                 new_lines: [12u32, 20].into_iter().collect(),
             },
         );
-        let deltas = vec![make_delta_entry(
-            "f.rs::foo",
-            crate::delta::FunctionStatus::New,
-        )];
         assert_eq!(
-            compute_fn_changed_lines(Path::new("/repo"), &deltas, &head, &base, &diff_lines),
+            compute_fn_changed_lines(Path::new("/repo"), &head, &diff_lines),
             1
         );
     }
 
     #[test]
-    fn fn_changed_lines_counts_deleted_function_lines_from_old_side() {
-        // Deleted function only exists in the base snapshot — must use the old-side line set.
-        let head = make_snapshot(vec![]);
-        let base = make_snapshot(vec![make_fn_snapshot("f.rs::gone", "f.rs", 100, 3)]);
-        let mut diff_lines = std::collections::HashMap::new();
-        diff_lines.insert(
-            "f.rs".to_string(),
-            DiffLineSet {
-                old_lines: [100u32, 101, 999].into_iter().collect(),
-                new_lines: Default::default(),
-            },
-        );
-        let deltas = vec![make_delta_entry(
-            "f.rs::gone",
-            crate::delta::FunctionStatus::Deleted,
-        )];
-        // 100 and 101 fall in [100, 102]; 999 does not.
-        assert_eq!(
-            compute_fn_changed_lines(Path::new("/repo"), &deltas, &head, &base, &diff_lines),
-            2
-        );
-    }
-
-    #[test]
-    fn fn_changed_lines_ignores_unchanged_and_missing_functions() {
+    fn fn_changed_lines_counts_metric_neutral_touched_functions() {
+        // A function whose body text changed (e.g. a pure rename or reformat) but whose
+        // metrics/LRS/band didn't move at all never gets a `Modified` delta entry — this
+        // metric is diff-overlap only (matching the validated `score_prs.py` reference), so
+        // it must still count here regardless of delta/status.
         let head = make_snapshot(vec![make_fn_snapshot("f.rs::foo", "f.rs", 1, 5)]);
-        let base = make_snapshot(vec![]);
         let mut diff_lines = std::collections::HashMap::new();
         diff_lines.insert(
             "f.rs".to_string(),
@@ -1730,12 +1661,28 @@ index 3333333..4444444 100644
                 new_lines: [1u32, 2, 3].into_iter().collect(),
             },
         );
-        let deltas = vec![
-            make_delta_entry("f.rs::foo", crate::delta::FunctionStatus::Unchanged),
-            make_delta_entry("f.rs::missing", crate::delta::FunctionStatus::New), // not in any snapshot
-        ];
         assert_eq!(
-            compute_fn_changed_lines(Path::new("/repo"), &deltas, &head, &base, &diff_lines),
+            compute_fn_changed_lines(Path::new("/repo"), &head, &diff_lines),
+            3
+        );
+    }
+
+    #[test]
+    fn fn_changed_lines_ignores_deleted_functions() {
+        // Deleted functions exist only in the base snapshot, never the head snapshot passed
+        // here, so they contribute nothing — matching `score_prs.py`, which only sums `cl`
+        // over functions in `after`.
+        let head = make_snapshot(vec![]);
+        let mut diff_lines = std::collections::HashMap::new();
+        diff_lines.insert(
+            "f.rs".to_string(),
+            DiffLineSet {
+                old_lines: [100u32, 101].into_iter().collect(),
+                new_lines: Default::default(),
+            },
+        );
+        assert_eq!(
+            compute_fn_changed_lines(Path::new("/repo"), &head, &diff_lines),
             0
         );
     }
@@ -1743,14 +1690,9 @@ index 3333333..4444444 100644
     #[test]
     fn fn_changed_lines_zero_when_file_has_no_diff_entry() {
         let head = make_snapshot(vec![make_fn_snapshot("f.rs::foo", "f.rs", 1, 5)]);
-        let base = make_snapshot(vec![]);
         let diff_lines = std::collections::HashMap::new(); // no entry for f.rs at all
-        let deltas = vec![make_delta_entry(
-            "f.rs::foo",
-            crate::delta::FunctionStatus::New,
-        )];
         assert_eq!(
-            compute_fn_changed_lines(Path::new("/repo"), &deltas, &head, &base, &diff_lines),
+            compute_fn_changed_lines(Path::new("/repo"), &head, &diff_lines),
             0
         );
     }

@@ -156,13 +156,7 @@ pub(crate) fn handle_diff(args: DiffArgs) -> anyhow::Result<()> {
     // empty/failed git diff (e.g. shallow clone) degrades to an empty line-set map, giving 0,
     // not an error, matching extract_commit_churn_at's convention.
     let diff_lines = git::diff_line_sets_at(&repo_root, &base_sha, &head_sha).unwrap_or_default();
-    let fn_changed_lines = git::compute_fn_changed_lines(
-        &repo_root,
-        &delta_val.deltas,
-        &head_snapshot,
-        &base_snapshot,
-        &diff_lines,
-    );
+    let fn_changed_lines = git::compute_fn_changed_lines(&repo_root, &head_snapshot, &diff_lines);
     let current_file_risk = head_snapshot
         .aggregates
         .as_ref()
