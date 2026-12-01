@@ -481,25 +481,28 @@ pub fn check_train_eligibility_cached(
     let head_sha = crate::git::extract_git_context_at(repo_root)
         .map(|ctx| ctx.head_sha)
         .unwrap_or_default();
+    if head_sha.is_empty() {
+        return compute_eligibility(snapshot, repo_root, window_days);
+    }
 
     let cache_path = eligibility_cache_path(repo_root);
-    if !head_sha.is_empty() {
-        if let Some(cached) = load_eligibility_cache(&cache_path) {
-            if cached.head_sha == head_sha {
-                return cached.eligible;
-            }
+    if let Some(cached) = load_eligibility_cache(&cache_path) {
+        if cached.head_sha == head_sha {
+            return cached.eligible;
         }
     }
 
-    let eligible = collect_fix_files(repo_root, window_days, None)
-        .map(|fix_files| clears_label_thresholds(snapshot, &fix_files))
-        .unwrap_or(false);
-
-    if !head_sha.is_empty() {
-        save_eligibility_cache(&cache_path, &EligibilityCache { head_sha, eligible });
-    }
-
+    let eligible = compute_eligibility(snapshot, repo_root, window_days);
+    save_eligibility_cache(&cache_path, &EligibilityCache { head_sha, eligible });
     eligible
+}
+
+/// Run the real (uncached) eligibility check: scan fix-commit history and apply the label
+/// thresholds. Returns `false` on any scan failure so a hint check never hard-fails.
+fn compute_eligibility(snapshot: &Snapshot, repo_root: &Path, window_days: u32) -> bool {
+    collect_fix_files(repo_root, window_days, None)
+        .map(|fix_files| clears_label_thresholds(snapshot, &fix_files))
+        .unwrap_or(false)
 }
 
 /// Train a ranker from a snapshot and the repo's git history.
