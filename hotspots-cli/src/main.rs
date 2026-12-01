@@ -155,6 +155,10 @@ enum Commands {
         /// analyzing (was `hotspots agent`)
         #[arg(long, value_name = "SUBCOMMAND", num_args = 0..=1, default_missing_value = "all")]
         help_agent: Option<AgentAction>,
+
+        /// Suppress informational hints (e.g. the train-eligibility hint) printed to stderr
+        #[arg(long)]
+        no_hints: bool,
     },
     /// Compare analysis snapshots between two git refs
     Diff {
@@ -286,6 +290,7 @@ fn main() -> anyhow::Result<()> {
             show_config,
             validate_config,
             help_agent,
+            no_hints,
         } => cmd::analyze::handle_analyze(AnalyzeArgs {
             path,
             format,
@@ -314,6 +319,7 @@ fn main() -> anyhow::Result<()> {
             show_config,
             validate_config,
             help_agent,
+            no_hints,
         })?,
         Commands::Diff {
             base,

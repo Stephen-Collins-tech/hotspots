@@ -49,6 +49,8 @@ pub(crate) struct AnalyzeArgs {
     pub show_config: bool,
     pub validate_config: bool,
     pub help_agent: Option<crate::cmd::agent::AgentAction>,
+    /// Suppress the train-eligibility hint (and any other informational stderr hints).
+    pub no_hints: bool,
 }
 
 /// Validate flag combinations that are format-specific, or that govern which
@@ -266,6 +268,7 @@ pub(crate) fn handle_analyze(args: AnalyzeArgs) -> anyhow::Result<()> {
         html_output,
         cold_start,
         axes,
+        no_hints,
         ..
     } = args;
 
@@ -338,6 +341,7 @@ pub(crate) fn handle_analyze(args: AnalyzeArgs) -> anyhow::Result<()> {
             html_output,
             skip_touch_metrics: env_flag_set("HOTSPOTS_SKIP_TOUCH_METRICS"),
             skip_gate: env_flag_set("HOTSPOTS_SKIP_GATE"),
+            no_hints,
         },
     )
 }
@@ -509,6 +513,7 @@ pub(crate) struct ModeOutputOptions {
     pub html_output: Option<PathBuf>,
     pub skip_touch_metrics: bool,
     pub skip_gate: bool,
+    pub no_hints: bool,
 }
 
 pub(crate) fn handle_mode_output(
@@ -552,6 +557,7 @@ fn handle_snapshot_mode(
         skip_gate,
         top,
         output,
+        no_hints,
         ..
     } = opts;
 
@@ -610,6 +616,13 @@ fn handle_snapshot_mode(
             hotspots_core::trainer::ModelClass::RandomForest => "RandomForest",
         };
         eprintln!("hotspots: using trained ranker (model class: {label})");
+    } else if !no_hints
+        && hotspots_core::trainer::check_train_eligibility_cached(&snapshot, repo_root, 365)
+    {
+        eprintln!(
+            "hint: this repo has enough fix-commit history to train a repo-specific ranker — \
+             run `hotspots train .` to check if it beats the default ranking"
+        );
     }
 
     // Populate explanation phrases for CRITICAL/HIGH functions when --explain is set
@@ -1455,6 +1468,7 @@ mod validate_analyze_flags_tests {
             show_config: false,
             validate_config: false,
             help_agent: None,
+            no_hints: false,
         }
     }
 

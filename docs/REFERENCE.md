@@ -32,6 +32,7 @@ used to be `--mode snapshot` (the only mode that survived #375's removal of `--m
 | `--all-functions` | off | Output flat array instead of triage buckets (JSON format only) |
 | `--axes` | off | Print three independent ranked sections — Risk, Coupling, Ownership — instead of a single merged list. Files may appear in more than one section; overlap is not deduplicated. `--top` controls section size |
 | `--cold-start` | off | Gini/label-density-gated ranking with no trained ranker required — see [Cold-Start Ranking](#cold-start-ranking) |
+| `--no-hints` | off | Suppress informational stderr hints (e.g. the train-eligibility hint below) |
 
 **Ownership risk** (was `hotspots coordinate`; see below):
 

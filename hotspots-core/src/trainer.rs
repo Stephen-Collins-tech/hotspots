@@ -45,7 +45,7 @@ use rand::Rng;
 use rand::SeedableRng;
 use serde::{Deserialize, Serialize};
 use std::collections::HashSet;
-use std::path::Path;
+use std::path::{Path, PathBuf};
 
 // ── Path helpers ─────────────────────────────────────────────────────────────
 
@@ -404,6 +404,107 @@ impl Default for TrainConfig {
     }
 }
 
+/// `train`'s eligibility gate, shared with [`check_train_eligibility_cached`] so the two
+/// never drift apart.
+pub const MIN_ELIGIBLE_FUNCTIONS: usize = 50;
+pub const MIN_ELIGIBLE_POSITIVE_LABELS: usize = 5;
+pub const MIN_ELIGIBLE_NEGATIVE_LABELS: usize = 10;
+
+/// On-disk record of the last eligibility check, keyed by the commit it was computed
+/// at — reused as long as `HEAD` hasn't moved, so repeated `analyze` runs don't repeat
+/// the fix-commit `git log` scan. Mirrors the `.hotspots/gate_history.json` pattern in
+/// `gate.rs`.
+#[derive(Debug, Serialize, Deserialize)]
+struct EligibilityCache {
+    head_sha: String,
+    eligible: bool,
+}
+
+fn eligibility_cache_path(repo_root: &Path) -> PathBuf {
+    crate::snapshot::hotspots_dir(repo_root).join("train_hint_cache.json")
+}
+
+fn load_eligibility_cache(path: &Path) -> Option<EligibilityCache> {
+    let text = std::fs::read_to_string(path).ok()?;
+    serde_json::from_str(&text).ok()
+}
+
+fn save_eligibility_cache(path: &Path, cache: &EligibilityCache) {
+    if let Some(parent) = path.parent() {
+        if std::fs::create_dir_all(parent).is_err() {
+            return;
+        }
+    }
+    if let Ok(json) = serde_json::to_string(cache) {
+        let _ = std::fs::write(path, json);
+    }
+}
+
+/// Whether `file` was touched by a fix commit, matching on the normalized path or a suffix
+/// (snapshot paths may carry an absolute/relative prefix `fix_files`'s repo-relative paths don't).
+fn is_fix_touched(file: &str, fix_files: &HashSet<String>) -> bool {
+    let file_norm = file.replace('\\', "/");
+    fix_files.contains(&file_norm) || fix_files.iter().any(|ff| file_norm.ends_with(ff.as_str()))
+}
+
+/// Same label-count gate `train()` itself uses, given an already-collected fix-file set.
+fn clears_label_thresholds(snapshot: &Snapshot, fix_files: &HashSet<String>) -> bool {
+    let n_pos = snapshot
+        .functions
+        .iter()
+        .filter(|f| is_fix_touched(&f.file, fix_files))
+        .count();
+    let n_neg = snapshot.functions.len() - n_pos;
+    n_pos >= MIN_ELIGIBLE_POSITIVE_LABELS && n_neg >= MIN_ELIGIBLE_NEGATIVE_LABELS
+}
+
+/// Cheaply check whether `snapshot` clears `train`'s eligibility gate (same
+/// thresholds `train()` itself uses: at least [`MIN_ELIGIBLE_FUNCTIONS`] functions and
+/// at least [`MIN_ELIGIBLE_POSITIVE_LABELS`] positive / [`MIN_ELIGIBLE_NEGATIVE_LABELS`]
+/// negative fix-commit labels in the last `window_days` days).
+///
+/// The function-count check is free (already known from `snapshot`). The label check
+/// requires a `git log` scan, so its result is cached on disk at
+/// `.hotspots/train_hint_cache.json`, keyed by the current `HEAD` commit — an `analyze`
+/// run at a commit already checked reads the cache instead of re-scanning history.
+/// Returns `false` (rather than erroring) if the label scan fails for any reason, so a
+/// hint check never turns into a hard failure.
+pub fn check_train_eligibility_cached(
+    snapshot: &Snapshot,
+    repo_root: &Path,
+    window_days: u32,
+) -> bool {
+    if snapshot.functions.len() < MIN_ELIGIBLE_FUNCTIONS {
+        return false;
+    }
+
+    let head_sha = crate::git::extract_git_context_at(repo_root)
+        .map(|ctx| ctx.head_sha)
+        .unwrap_or_default();
+    if head_sha.is_empty() {
+        return compute_eligibility(snapshot, repo_root, window_days);
+    }
+
+    let cache_path = eligibility_cache_path(repo_root);
+    if let Some(cached) = load_eligibility_cache(&cache_path) {
+        if cached.head_sha == head_sha {
+            return cached.eligible;
+        }
+    }
+
+    let eligible = compute_eligibility(snapshot, repo_root, window_days);
+    save_eligibility_cache(&cache_path, &EligibilityCache { head_sha, eligible });
+    eligible
+}
+
+/// Run the real (uncached) eligibility check: scan fix-commit history and apply the label
+/// thresholds. Returns `false` on any scan failure so a hint check never hard-fails.
+fn compute_eligibility(snapshot: &Snapshot, repo_root: &Path, window_days: u32) -> bool {
+    collect_fix_files(repo_root, window_days, None)
+        .map(|fix_files| clears_label_thresholds(snapshot, &fix_files))
+        .unwrap_or(false)
+}
+
 /// Train a ranker from a snapshot and the repo's git history.
 ///
 /// Returns `None` when the snapshot has fewer than 50 functions or the fix
@@ -485,7 +586,10 @@ pub fn train(
         }
     }
 
-    if rows.len() < 50 || n_pos < 5 || n_neg < 10 {
+    if rows.len() < MIN_ELIGIBLE_FUNCTIONS
+        || n_pos < MIN_ELIGIBLE_POSITIVE_LABELS
+        || n_neg < MIN_ELIGIBLE_NEGATIVE_LABELS
+    {
         return Ok(None);
     }
 
