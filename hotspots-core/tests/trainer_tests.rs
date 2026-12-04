@@ -111,6 +111,7 @@ fn make_snapshot(functions: Vec<FunctionSnapshot>) -> Snapshot {
             tool_version: "0.0.0".to_string(),
             formula_version: 1,
             touch_window_days: 365,
+            scoped_files: None,
         },
         functions,
         summary: None,

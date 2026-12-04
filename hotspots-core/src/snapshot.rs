@@ -110,6 +110,12 @@ pub struct AnalysisInfo {
     /// (365 days) since before the old name was ever accurate.
     #[serde(default = "default_touch_window_days")]
     pub touch_window_days: u32,
+    /// Repo-relative, `/`-normalized paths the analysis was restricted to when
+    /// `scope` is `"scoped"` (e.g. `diff --auto-analyze --scope-to-diff`). `None`
+    /// when `scope` is `"full"`. Absent in snapshots written before this field
+    /// existed, which `#[serde(default)]` reads back as `None`.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub scoped_files: Option<Vec<String>>,
 }
 
 fn default_touch_window_days() -> u32 {
@@ -512,6 +518,7 @@ impl Snapshot {
                 tool_version: env!("CARGO_PKG_VERSION").to_string(),
                 formula_version: FORMULA_VERSION,
                 touch_window_days: 365,
+                scoped_files: None,
             },
             functions,
             summary: None,
