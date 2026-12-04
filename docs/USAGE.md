@@ -479,12 +479,16 @@ hotspots train . --blame
 There is no `--eval` flag — the P@K report always prints after a successful training run:
 ```
 P@K evaluation (365-day fix-label window):
-  K      P@K      base_rate
+  K      P@K      eval_base_rate
   10     0.400    0.084
   20     0.300    0.084
 ```
 
-If `P@K` is well above `base_rate`, apply the model. If `P@K ≈ base_rate`, skip it — the default LRS ranking is just as good.
+`eval_base_rate` is the repo-wide positive-label fraction at evaluation time — a different
+population from the `train_base_rate` printed in the training summary line (the positive
+fraction of the *sampled training rows*), so the two can legitimately differ even over the
+same snapshot. If `P@K` is well above `eval_base_rate`, apply the model. If `P@K ≈
+eval_base_rate`, skip it — the default LRS ranking is just as good.
 
 Once `.hotspots/ranker.json` exists, every `hotspots analyze` loads it automatically, and prints which model class is in effect:
 
@@ -498,7 +502,7 @@ When no ranker is loaded yet and a repo clears these same thresholds, `hotspots 
 ```
 hint: this repo has enough fix-commit history to train a repo-specific ranker — run `hotspots train .` to check if it beats the default ranking
 ```
-Clearing the thresholds means training is *possible*, not that it will help — check the P@K vs. base_rate output above before relying on it. The label check behind the hint is cached per-commit in `.hotspots/train_hint_cache.json` so repeated `analyze` runs don't repeat the fix-commit history scan.
+Clearing the thresholds means training is *possible*, not that it will help — check the P@K vs. eval_base_rate output above before relying on it. The label check behind the hint is cached per-commit in `.hotspots/train_hint_cache.json` so repeated `analyze` runs don't repeat the fix-commit history scan.
 
 Training is most valuable on repos with 1+ year of history, recognizable fix-commit conventions, and bug clusters in specific files. There is no `--screen` flag to check suitability separately — every `train` run screens the repo first and aborts with `SKIP_FT` before fitting anything if the signal is too flat.
 

@@ -215,7 +215,11 @@ fn run_eval(
     });
 
     println!("\nP@K evaluation ({label_window_days}-day fix-label window):");
-    println!("  {:<6} {:<8} base_rate", "K", "P@K");
+    // Labeled "eval_base_rate" (repo-wide positive fraction at eval time), distinct from
+    // the training summary's "base rate" (positive fraction of the sampled training rows)
+    // printed by `report_model` below — the two are different populations and can differ
+    // even over the same snapshot (#384).
+    println!("  {:<6} {:<8} eval_base_rate", "K", "P@K");
     for k in [10, 20, 50, 100, 200] {
         let pak = precision_at_k(&ranked, &labels, k);
         println!("  {k:<6} {pak:<8.3} {base_rate:.3}");
@@ -271,7 +275,7 @@ fn report_model(model: &RankerModel, n_funcs: usize, elapsed_secs: u64) {
         ),
     }
     eprintln!(
-        "Trained: {} trees × depth {} | {} samples ({} pos, {} neg) | base rate {:.1}% | {} functions in repo | elapsed {}",
+        "Trained: {} trees × depth {} | {} samples ({} pos, {} neg) | train_base_rate {:.1}% | {} functions in repo | elapsed {}",
         m.n_estimators, m.max_depth,
         m.n_samples, m.n_pos, m.n_neg,
         base_rate * 100.0,
