@@ -123,16 +123,7 @@ pub(crate) fn print_explain_output(
     };
 
     print_section("CRITICAL", &critical, col_width, &red);
-    if !critical.is_empty() {
-        let scores: Vec<f64> = critical
-            .iter()
-            .map(|f| f.activity_risk.unwrap_or(f.lrs))
-            .collect();
-        if let Some(note) = hotspots_core::report::score_saturation_note(&scores) {
-            println!("{note}");
-            println!();
-        }
-    }
+    print_saturation_note(&critical);
     print_section("HIGH", &high, col_width, &yellow);
     if show_all {
         print_section("MEDIUM / LOW", &lower, col_width, &green);
@@ -149,4 +140,20 @@ pub(crate) fn print_explain_output(
     }
 
     Ok(())
+}
+
+/// Prints the score-saturation note (if any) for a tightly clustered
+/// CRITICAL tier, followed by a blank line.
+fn print_saturation_note(critical: &[&hotspots_core::snapshot::FunctionSnapshot]) {
+    if critical.is_empty() {
+        return;
+    }
+    let scores: Vec<f64> = critical
+        .iter()
+        .map(|f| f.activity_risk.unwrap_or(f.lrs))
+        .collect();
+    if let Some(note) = hotspots_core::report::score_saturation_note(&scores) {
+        println!("{note}");
+        println!();
+    }
 }
