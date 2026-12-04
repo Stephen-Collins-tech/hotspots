@@ -1644,6 +1644,7 @@ index 3333333..4444444 100644
                 tool_version: "test".to_string(),
                 formula_version: 1,
                 touch_window_days: 365,
+                scoped_files: None,
             },
             functions,
             summary: None,

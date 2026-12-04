@@ -637,6 +637,7 @@ impl SnapshotDb {
                 tool_version: env!("CARGO_PKG_VERSION").to_string(),
                 formula_version: FORMULA_VERSION,
                 touch_window_days: 365,
+                scoped_files: None,
             },
             functions,
             summary: None,

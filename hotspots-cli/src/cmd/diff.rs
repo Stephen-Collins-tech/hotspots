@@ -243,7 +243,41 @@ fn load_snapshot_or_report(
     file_allowlist: Option<&std::collections::HashSet<PathBuf>>,
 ) -> Result<hotspots_core::snapshot::Snapshot, LoadError> {
     match snapshot::load_snapshot(repo_root, sha) {
-        Ok(Some(s)) => Ok(s),
+        Ok(Some(s)) => {
+            if scope_covers_allowlist(&s.analysis, file_allowlist) {
+                eprintln!(
+                    "[hotspots] reusing cached snapshot for '{}' ({})",
+                    git_ref,
+                    &sha[..8]
+                );
+                return Ok(s);
+            }
+            eprintln!(
+                "[hotspots] cached snapshot for '{}' ({}) scope insufficient, re-analyzing...",
+                git_ref,
+                &sha[..8]
+            );
+            if auto_analyze {
+                crate::cmd::analyze::analyze_and_persist_at_ref_scoped(
+                    repo_root,
+                    sha,
+                    resolved_config,
+                    file_allowlist,
+                )
+                .map_err(|e| {
+                    LoadError::Failed(format!(
+                        "error: auto-analysis failed for '{git_ref}' ({}): {e}",
+                        &sha[..8]
+                    ))
+                })
+            } else {
+                Err(LoadError::Missing(format!(
+                    "error: cached snapshot for ref '{git_ref}' ({}) is scoped to a narrower \
+                     file set than this run needs\n  → run: git checkout {git_ref} && hotspots analyze --mode snapshot",
+                    &sha[..8]
+                )))
+            }
+        }
         Ok(None) => {
             if auto_analyze {
                 eprintln!("[hotspots] auto-analyzing '{}' ({})...", git_ref, &sha[..8]);
@@ -271,6 +305,33 @@ fn load_snapshot_or_report(
             &sha[..8]
         ))),
     }
+}
+
+/// True when a cached snapshot's scope is sufficient for the current run: a
+/// full-scope snapshot always covers any allowlist, and a scoped snapshot
+/// covers it only if its recorded `scoped_files` is a superset of the
+/// current `file_allowlist` (or the current run has no allowlist at all,
+/// i.e. isn't scoped either). This is what stops a snapshot persisted under
+/// `--scope-to-diff` from being silently reused by a later wider-scope (or
+/// full) run, which would otherwise see functions outside the old scope as
+/// spuriously new.
+fn scope_covers_allowlist(
+    analysis: &hotspots_core::snapshot::AnalysisInfo,
+    file_allowlist: Option<&std::collections::HashSet<PathBuf>>,
+) -> bool {
+    let Some(scoped_files) = analysis.scoped_files.as_ref() else {
+        // Cached snapshot is full-scope (or predates this field) — always sufficient.
+        return true;
+    };
+    let Some(allowlist) = file_allowlist else {
+        // Current run wants a full-repo snapshot but the cache only has a
+        // scoped one.
+        return false;
+    };
+    let cached: std::collections::HashSet<String> = scoped_files.iter().cloned().collect();
+    allowlist
+        .iter()
+        .all(|f| cached.contains(&f.to_string_lossy().replace('\\', "/")))
 }
 
 /// Render diff output. Returns true if there are blocking policy failures.
@@ -748,5 +809,49 @@ mod tests {
             delta_val.deltas[0].function_id,
             "src/real.go::RealRegression"
         );
+    }
+
+    fn analysis_info(scoped_files: Option<Vec<&str>>) -> hotspots_core::snapshot::AnalysisInfo {
+        hotspots_core::snapshot::AnalysisInfo {
+            scope: if scoped_files.is_some() {
+                "scoped".to_string()
+            } else {
+                "full".to_string()
+            },
+            tool_version: "0.0.0".to_string(),
+            formula_version: 1,
+            touch_window_days: 365,
+            scoped_files: scoped_files.map(|files| files.into_iter().map(String::from).collect()),
+        }
+    }
+
+    fn allowlist(files: &[&str]) -> std::collections::HashSet<PathBuf> {
+        files.iter().map(PathBuf::from).collect()
+    }
+
+    #[test]
+    fn test_scope_covers_allowlist_full_snapshot_always_covers() {
+        // Regression for #394: a full-scope cached snapshot (scoped_files ==
+        // None) must be treated as sufficient for any requested allowlist,
+        // including no allowlist at all.
+        let full = analysis_info(None);
+        assert!(scope_covers_allowlist(&full, None));
+        assert!(scope_covers_allowlist(&full, Some(&allowlist(&["a.rs"]))));
+    }
+
+    #[test]
+    fn test_scope_covers_allowlist_scoped_snapshot_rejects_wider_request() {
+        // Regression for #394: a snapshot cached under `--scope-to-diff` with
+        // file_allowlist = {a.rs} must NOT be silently reused by a later run
+        // whose allowlist includes files outside that scope (b.rs), or a
+        // wider/full run with no allowlist — reusing it causes `diff` to
+        // spuriously report functions in b.rs as New.
+        let scoped = analysis_info(Some(vec!["a.rs"]));
+        assert!(scope_covers_allowlist(&scoped, Some(&allowlist(&["a.rs"]))));
+        assert!(!scope_covers_allowlist(
+            &scoped,
+            Some(&allowlist(&["a.rs", "b.rs"]))
+        ));
+        assert!(!scope_covers_allowlist(&scoped, None));
     }
 }
