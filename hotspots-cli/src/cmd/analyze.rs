@@ -1300,19 +1300,7 @@ pub(crate) fn analyze_and_persist_at_ref_scoped(
     let mut snapshot = build_enriched_snapshot(&worktree.path, reports, false)
         .with_context(|| format!("enrichment failed for ref {sha}"))?;
 
-    // Record that this snapshot only covers `file_allowlist`, not the whole
-    // repo, so a later full (or wider-scoped) run doesn't mistake it for a
-    // complete snapshot and spuriously treat functions outside the scope as
-    // new/deleted. See `load_snapshot_or_report` in `cmd/diff.rs`.
-    if let Some(allowlist) = file_allowlist {
-        let mut scoped_files: Vec<String> = allowlist
-            .iter()
-            .map(|p| p.to_string_lossy().replace('\\', "/"))
-            .collect();
-        scoped_files.sort();
-        snapshot.analysis.scope = "scoped".to_string();
-        snapshot.analysis.scoped_files = Some(scoped_files);
-    }
+    record_scope_metadata(&mut snapshot, file_allowlist);
 
     // Persist into the *real* repo's .hotspots/ directory, not the worktree.
     hotspots_core::snapshot::persist_snapshot(
@@ -1327,6 +1315,26 @@ pub(crate) fn analyze_and_persist_at_ref_scoped(
 
     // Drop of `worktree` runs `git worktree remove` here.
     Ok(snapshot)
+}
+
+/// Records that `snapshot` only covers `file_allowlist`, not the whole repo,
+/// so a later full (or wider-scoped) run doesn't mistake it for a complete
+/// snapshot and spuriously treat functions outside the scope as new/deleted.
+/// See `load_snapshot_or_report` in `cmd/diff.rs`.
+fn record_scope_metadata(
+    snapshot: &mut hotspots_core::snapshot::Snapshot,
+    file_allowlist: Option<&std::collections::HashSet<PathBuf>>,
+) {
+    let Some(allowlist) = file_allowlist else {
+        return;
+    };
+    let mut scoped_files: Vec<String> = allowlist
+        .iter()
+        .map(|p| p.to_string_lossy().replace('\\', "/"))
+        .collect();
+    scoped_files.sort();
+    snapshot.analysis.scope = "scoped".to_string();
+    snapshot.analysis.scoped_files = Some(scoped_files);
 }
 
 /// Compact duration for progress lines: `45s`, `3m07s`, `1h02m`.

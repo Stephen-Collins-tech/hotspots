@@ -250,58 +250,27 @@ fn load_snapshot_or_report(
     verbose: bool,
 ) -> Result<hotspots_core::snapshot::Snapshot, LoadError> {
     match snapshot::load_snapshot(repo_root, sha) {
-        Ok(Some(s)) => {
-            if scope_covers_allowlist(&s.analysis, file_allowlist) {
-                eprintln!(
-                    "[hotspots] reusing cached snapshot for '{}' ({})",
-                    git_ref,
-                    &sha[..8]
-                );
-                return Ok(s);
-            }
-            eprintln!(
-                "[hotspots] cached snapshot for '{}' ({}) scope insufficient, re-analyzing...",
-                git_ref,
-                &sha[..8]
-            );
-            if auto_analyze {
-                crate::cmd::analyze::analyze_and_persist_at_ref_scoped(
-                    repo_root,
-                    sha,
-                    resolved_config,
-                    file_allowlist,
-                    verbose,
-                )
-                .map_err(|e| {
-                    LoadError::Failed(format!(
-                        "error: auto-analysis failed for '{git_ref}' ({}): {e}",
-                        &sha[..8]
-                    ))
-                })
-            } else {
-                Err(LoadError::Missing(format!(
-                    "error: cached snapshot for ref '{git_ref}' ({}) is scoped to a narrower \
-                     file set than this run needs\n  → run: git checkout {git_ref} && hotspots analyze --mode snapshot",
-                    &sha[..8]
-                )))
-            }
-        }
+        Ok(Some(s)) => use_or_reanalyze_cached_snapshot(
+            s,
+            repo_root,
+            git_ref,
+            sha,
+            auto_analyze,
+            resolved_config,
+            file_allowlist,
+            verbose,
+        ),
         Ok(None) => {
             if auto_analyze {
                 eprintln!("[hotspots] auto-analyzing '{}' ({})...", git_ref, &sha[..8]);
-                crate::cmd::analyze::analyze_and_persist_at_ref_scoped(
+                auto_analyze_at_ref(
                     repo_root,
+                    git_ref,
                     sha,
                     resolved_config,
                     file_allowlist,
                     verbose,
                 )
-                .map_err(|e| {
-                    LoadError::Failed(format!(
-                        "error: auto-analysis failed for '{git_ref}' ({}): {e}",
-                        &sha[..8]
-                    ))
-                })
             } else {
                 Err(LoadError::Missing(format!(
                     "error: no snapshot found for ref '{git_ref}' ({})\n  → run: git checkout {git_ref} && hotspots analyze --mode snapshot",
@@ -314,6 +283,77 @@ fn load_snapshot_or_report(
             &sha[..8]
         ))),
     }
+}
+
+/// Handles the "a snapshot already exists for `sha`" case of
+/// [`load_snapshot_or_report`]: reuses it if its scope is sufficient,
+/// otherwise re-analyzes (if `auto_analyze`) or reports it as missing.
+#[allow(clippy::too_many_arguments)]
+fn use_or_reanalyze_cached_snapshot(
+    cached: hotspots_core::snapshot::Snapshot,
+    repo_root: &std::path::Path,
+    git_ref: &str,
+    sha: &str,
+    auto_analyze: bool,
+    resolved_config: &hotspots_core::config::ResolvedConfig,
+    file_allowlist: Option<&std::collections::HashSet<PathBuf>>,
+    verbose: bool,
+) -> Result<hotspots_core::snapshot::Snapshot, LoadError> {
+    if scope_covers_allowlist(&cached.analysis, file_allowlist) {
+        eprintln!(
+            "[hotspots] reusing cached snapshot for '{}' ({})",
+            git_ref,
+            &sha[..8]
+        );
+        return Ok(cached);
+    }
+    eprintln!(
+        "[hotspots] cached snapshot for '{}' ({}) scope insufficient, re-analyzing...",
+        git_ref,
+        &sha[..8]
+    );
+    if auto_analyze {
+        auto_analyze_at_ref(
+            repo_root,
+            git_ref,
+            sha,
+            resolved_config,
+            file_allowlist,
+            verbose,
+        )
+    } else {
+        Err(LoadError::Missing(format!(
+            "error: cached snapshot for ref '{git_ref}' ({}) is scoped to a narrower \
+             file set than this run needs\n  → run: git checkout {git_ref} && hotspots analyze --mode snapshot",
+            &sha[..8]
+        )))
+    }
+}
+
+/// Runs `analyze_and_persist_at_ref_scoped` and maps its error into a
+/// [`LoadError::Failed`] tagged with `git_ref`, shared by both the
+/// scope-insufficient and snapshot-missing auto-analyze paths above.
+fn auto_analyze_at_ref(
+    repo_root: &std::path::Path,
+    git_ref: &str,
+    sha: &str,
+    resolved_config: &hotspots_core::config::ResolvedConfig,
+    file_allowlist: Option<&std::collections::HashSet<PathBuf>>,
+    verbose: bool,
+) -> Result<hotspots_core::snapshot::Snapshot, LoadError> {
+    crate::cmd::analyze::analyze_and_persist_at_ref_scoped(
+        repo_root,
+        sha,
+        resolved_config,
+        file_allowlist,
+        verbose,
+    )
+    .map_err(|e| {
+        LoadError::Failed(format!(
+            "error: auto-analysis failed for '{git_ref}' ({}): {e}",
+            &sha[..8]
+        ))
+    })
 }
 
 /// True when a cached snapshot's scope is sufficient for the current run: a

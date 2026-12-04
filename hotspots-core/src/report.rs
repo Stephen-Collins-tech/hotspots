@@ -188,6 +188,19 @@ pub fn score_saturation_note(scores: &[f64]) -> Option<String> {
     ))
 }
 
+/// Appends the score-saturation note (if any) for a tightly clustered
+/// CRITICAL tier to `output`, followed by a blank line.
+fn push_saturation_note(output: &mut String, critical: &[&FunctionRiskReport]) {
+    if critical.is_empty() {
+        return;
+    }
+    let scores: Vec<f64> = critical.iter().map(|r| r.lrs).collect();
+    if let Some(note) = score_saturation_note(&scores) {
+        output.push_str(&note);
+        output.push_str("\n\n");
+    }
+}
+
 /// Render reports grouped by risk band (CRITICAL → HIGH → MODERATE/LOW).
 ///
 /// MODERATE and LOW are omitted unless `limit` is `usize::MAX` (i.e. `--top 0`).
@@ -288,13 +301,7 @@ pub fn render_text_grouped(reports: &[FunctionRiskReport], limit: usize, color: 
     output.push_str(&render_section(
         "CRITICAL", &critical, col_width, &rel_path, &red,
     ));
-    if !critical.is_empty() {
-        let scores: Vec<f64> = critical.iter().map(|r| r.lrs).collect();
-        if let Some(note) = score_saturation_note(&scores) {
-            output.push_str(&note);
-            output.push_str("\n\n");
-        }
-    }
+    push_saturation_note(&mut output, &critical);
     output.push_str(&render_section(
         "HIGH", &high, col_width, &rel_path, &yellow,
     ));
