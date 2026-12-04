@@ -355,6 +355,13 @@ The `--explain` view adds per-function risk breakdown. When a trained ranker is 
 
 No `✦` lines appear without a trained ranker.
 
+**Score saturation note.** When 5 or more functions land in the CRITICAL band
+with LRS scores within 1.0 of each other, text output (both `analyze` and
+`diff`) adds a one-line note after the CRITICAL section: the ranking order
+among those functions is a coarse prioritization aid, not a precise order.
+This only compares relative position inside a tightly clustered top tier —
+it does not change scores, bands, or JSON output.
+
 ### JSON
 
 ```bash
