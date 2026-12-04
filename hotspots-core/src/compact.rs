@@ -416,7 +416,7 @@ mod tests {
             tiny_snapshot("sha3", "sha2", 3000, "c"),
         ];
         for snap in &snapshots {
-            persist_snapshot(repo_root, snap, false).unwrap();
+            persist_snapshot(repo_root, snap, false, false).unwrap();
             append_to_index(repo_root, snap).unwrap();
         }
 
@@ -461,7 +461,7 @@ mod tests {
             tiny_snapshot("sha3", "sha2", 3000, "c"),
         ];
         for snap in &snapshots {
-            persist_snapshot(repo_root, snap, false).unwrap();
+            persist_snapshot(repo_root, snap, false, false).unwrap();
             append_to_index(repo_root, snap).unwrap();
         }
 
