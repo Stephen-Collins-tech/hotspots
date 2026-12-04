@@ -9,6 +9,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Bug Fixes
 - Bump cross-spawn to patch CVE-2026-137199 (#398)
+- Disambiguate eval vs training base-rate labels (#384) (#395)
 
 ## [5.2.0] - 2026-12-01
 
