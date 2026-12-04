@@ -23,6 +23,7 @@ fn test_jsx_tsx_parity() {
             min_lrs: None,
             top_n: None,
             file_allowlist: None,
+            verbose: false,
         };
 
         // Analyze TSX version
@@ -34,6 +35,7 @@ fn test_jsx_tsx_parity() {
             min_lrs: None,
             top_n: None,
             file_allowlist: None,
+            verbose: false,
         };
         let jsx_reports = analyze(&jsx_path, options)
             .unwrap_or_else(|_| panic!("Failed to analyze {}", jsx_file));
@@ -120,6 +122,7 @@ fn test_jsx_elements_dont_inflate_complexity() {
         min_lrs: None,
         top_n: None,
         file_allowlist: None,
+        verbose: false,
     };
 
     let reports = analyze(&tsx_path, options).expect("Should analyze simple TSX component");
@@ -149,6 +152,7 @@ fn test_jsx_control_flow_is_counted() {
         min_lrs: None,
         top_n: None,
         file_allowlist: None,
+        verbose: false,
     };
 
     let reports =
@@ -183,6 +187,7 @@ fn test_multiple_functions_in_jsx_file() {
         min_lrs: None,
         top_n: None,
         file_allowlist: None,
+        verbose: false,
     };
 
     let reports = analyze(&tsx_path, options).expect("Should analyze complex component");

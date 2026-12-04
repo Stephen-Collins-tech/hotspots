@@ -25,9 +25,10 @@ fn test_cpp_content_in_header_is_analyzed_as_cpp() {
         min_lrs: None,
         top_n: None,
         file_allowlist: None,
+        verbose: false,
     };
 
-    let reports = analyze_file_with_config(&path, &cm, 0, &options, None, None)
+    let reports = analyze_file_with_config(&path, &cm, 0, &options, None, None, None)
         .expect("a .h file with C++ content should be analyzed");
 
     let names: Vec<String> = reports.iter().map(|r| r.function.clone()).collect();

@@ -20,6 +20,7 @@ fn test_simple_function() {
         min_lrs: None,
         top_n: None,
         file_allowlist: None,
+        verbose: false,
     };
 
     let reports = analyze(&path, options).unwrap();
@@ -34,6 +35,7 @@ fn test_nested_branching() {
         min_lrs: None,
         top_n: None,
         file_allowlist: None,
+        verbose: false,
     };
 
     let reports = analyze(&path, options).unwrap();
@@ -55,6 +57,7 @@ fn test_loop_with_breaks() {
         min_lrs: None,
         top_n: None,
         file_allowlist: None,
+        verbose: false,
     };
 
     let reports = analyze(&path, options).unwrap();
@@ -72,6 +75,7 @@ fn test_try_catch_finally() {
         min_lrs: None,
         top_n: None,
         file_allowlist: None,
+        verbose: false,
     };
 
     let reports = analyze(&path, options).unwrap();
@@ -93,6 +97,7 @@ fn test_pathological_complexity() {
         min_lrs: None,
         top_n: None,
         file_allowlist: None,
+        verbose: false,
     };
 
     let reports = analyze(&path, options).unwrap();
@@ -115,11 +120,13 @@ fn test_deterministic_output() {
         min_lrs: None,
         top_n: None,
         file_allowlist: None,
+        verbose: false,
     };
     let options2 = AnalysisOptions {
         min_lrs: None,
         top_n: None,
         file_allowlist: None,
+        verbose: false,
     };
 
     // Run analysis twice
@@ -143,6 +150,7 @@ fn test_angular_decorators_parse_and_analyze() {
         min_lrs: None,
         top_n: None,
         file_allowlist: None,
+        verbose: false,
     };
 
     let reports = analyze(&path, options).expect("Angular decorated TypeScript should parse");
@@ -179,6 +187,7 @@ fn test_react_jsx_in_plain_js_file() {
         min_lrs: None,
         top_n: None,
         file_allowlist: None,
+        verbose: false,
     };
 
     let reports = analyze(&path, options).expect("JSX in .js file should parse");
@@ -219,6 +228,7 @@ fn test_lexer_panic_is_skipped_not_fatal() {
         min_lrs: None,
         top_n: None,
         file_allowlist: None,
+        verbose: false,
     };
 
     let reports = analyze(&path, options).unwrap();
@@ -236,6 +246,7 @@ fn test_progress_callback_sequence_single_file() {
         min_lrs: None,
         top_n: None,
         file_allowlist: None,
+        verbose: false,
     };
 
     analyze_with_progress(
@@ -269,6 +280,7 @@ fn test_progress_callback_sequence_directory() {
         min_lrs: None,
         top_n: None,
         file_allowlist: None,
+        verbose: false,
     };
 
     analyze_with_progress(
@@ -314,11 +326,13 @@ fn test_whitespace_invariance() {
         min_lrs: None,
         top_n: None,
         file_allowlist: None,
+        verbose: false,
     };
     let options2 = AnalysisOptions {
         min_lrs: None,
         top_n: None,
         file_allowlist: None,
+        verbose: false,
     };
 
     let reports = analyze(&path, options1).unwrap();

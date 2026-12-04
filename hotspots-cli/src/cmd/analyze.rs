@@ -54,6 +54,9 @@ pub(crate) struct AnalyzeArgs {
     /// Skip adding `.hotspots/` to the repo's `.gitignore`; fall back to a
     /// local-only entry in `.git/info/exclude` instead.
     pub no_gitignore: bool,
+    /// Print per-file "skipping ..." detail (generated code, oversized,
+    /// vendored, parser panic, etc.) instead of one collapsed summary line.
+    pub verbose: bool,
 }
 
 /// Validate flag combinations that are format-specific, or that govern which
@@ -273,6 +276,7 @@ pub(crate) fn handle_analyze(args: AnalyzeArgs) -> anyhow::Result<()> {
         axes,
         no_hints,
         no_gitignore,
+        verbose,
         ..
     } = args;
 
@@ -314,12 +318,18 @@ pub(crate) fn handle_analyze(args: AnalyzeArgs) -> anyhow::Result<()> {
     let effective_top = top.or(resolved_config.top_n);
 
     if cold_start {
-        let result = handle_cold_start(&normalized_path, &resolved_config, effective_top);
+        let result = handle_cold_start(&normalized_path, &resolved_config, effective_top, verbose);
         return result;
     }
 
     if axes {
-        let result = handle_axes(&normalized_path, &resolved_config, effective_top, format);
+        let result = handle_axes(
+            &normalized_path,
+            &resolved_config,
+            effective_top,
+            format,
+            verbose,
+        );
         return result;
     }
 
@@ -347,6 +357,7 @@ pub(crate) fn handle_analyze(args: AnalyzeArgs) -> anyhow::Result<()> {
             skip_gate: env_flag_set("HOTSPOTS_SKIP_GATE"),
             no_hints,
             skip_gitignore_file: no_gitignore || resolved_config.gitignore_mutation_disabled,
+            verbose,
         },
     )
 }
@@ -362,6 +373,7 @@ fn handle_cold_start(
     path: &Path,
     resolved_config: &hotspots_core::ResolvedConfig,
     top: Option<usize>,
+    verbose: bool,
 ) -> anyhow::Result<()> {
     let repo_root = find_repo_root(path)?;
     let analysis_progress = make_analysis_progress();
@@ -371,6 +383,7 @@ fn handle_cold_start(
             min_lrs: None,
             top_n: None,
             file_allowlist: None,
+            verbose,
         },
         Some(resolved_config),
         Some(analysis_progress.as_ref()),
@@ -423,6 +436,7 @@ fn handle_axes(
     resolved_config: &hotspots_core::ResolvedConfig,
     top: Option<usize>,
     format: OutputFormat,
+    verbose: bool,
 ) -> anyhow::Result<()> {
     use hotspots_core::ranking::{rank_by_axis, HotspotAxis};
 
@@ -438,6 +452,7 @@ fn handle_axes(
             min_lrs: None,
             top_n: None,
             file_allowlist: None,
+            verbose,
         },
         Some(resolved_config),
         Some(analysis_progress.as_ref()),
@@ -522,6 +537,8 @@ pub(crate) struct ModeOutputOptions {
     /// Skip adding `.hotspots/` to the repo's `.gitignore`; fall back to a
     /// local-only entry in `.git/info/exclude` instead.
     pub skip_gitignore_file: bool,
+    /// Print per-file "skipping ..." detail instead of one collapsed summary line.
+    pub verbose: bool,
 }
 
 pub(crate) fn handle_mode_output(
@@ -537,6 +554,7 @@ pub(crate) fn handle_mode_output(
             min_lrs: opts.min_lrs,
             top_n: None,
             file_allowlist: None,
+            verbose: opts.verbose,
         },
         Some(resolved_config),
         Some(analysis_progress.as_ref()),
@@ -1257,6 +1275,7 @@ pub(crate) fn analyze_and_persist_at_ref_scoped(
     sha: &str,
     resolved_config: &hotspots_core::ResolvedConfig,
     file_allowlist: Option<&std::collections::HashSet<PathBuf>>,
+    verbose: bool,
 ) -> anyhow::Result<hotspots_core::snapshot::Snapshot> {
     let worktree = hotspots_core::git::create_worktree(repo_root, sha)
         .with_context(|| format!("failed to create worktree for {sha}"))?;
@@ -1265,6 +1284,7 @@ pub(crate) fn analyze_and_persist_at_ref_scoped(
         min_lrs: None,
         top_n: None,
         file_allowlist: file_allowlist.cloned(),
+        verbose,
     };
     let progress = make_analysis_progress();
     let reports = analyze_with_progress(
@@ -1502,6 +1522,7 @@ mod validate_analyze_flags_tests {
             help_agent: None,
             no_hints: false,
             no_gitignore: false,
+            verbose: false,
         }
     }
 

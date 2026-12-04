@@ -17,8 +17,9 @@ fn analyzed(name: &str, source: &str) -> Option<usize> {
         min_lrs: None,
         top_n: None,
         file_allowlist: None,
+        verbose: false,
     };
-    let n = analyze_file_with_config(&path, &cm, 0, &options, None, None)
+    let n = analyze_file_with_config(&path, &cm, 0, &options, None, None, None)
         .ok()
         .map(|f| f.len());
     let _ = std::fs::remove_dir_all(&dir);

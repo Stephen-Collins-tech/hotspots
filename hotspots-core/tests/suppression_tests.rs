@@ -26,8 +26,9 @@ fn analyze_source(source: &str, suffix: &str) -> Vec<hotspots_core::report::Func
         min_lrs: None,
         top_n: None,
         file_allowlist: None,
+        verbose: false,
     };
-    analyze_file_with_config(file.path(), &cm, 0, &options, None, None)
+    analyze_file_with_config(file.path(), &cm, 0, &options, None, None, None)
         .expect("analysis should succeed")
 }
 

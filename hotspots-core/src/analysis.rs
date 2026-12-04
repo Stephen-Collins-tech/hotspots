@@ -8,6 +8,7 @@ use crate::risk;
 use anyhow::{Context, Result};
 use std::panic::{self, AssertUnwindSafe};
 use std::path::Path;
+use std::sync::atomic::{AtomicUsize, Ordering};
 use swc_common::{sync::Lrc, SourceMap};
 
 /// Analyze a source file (TypeScript, JavaScript, Go, or Rust)
@@ -17,10 +18,15 @@ pub fn analyze_file(
     file_index: usize,
     options: &crate::AnalysisOptions,
 ) -> Result<Vec<report::FunctionRiskReport>> {
-    analyze_file_with_config(path, source_map, file_index, options, None, None)
+    analyze_file_with_config(path, source_map, file_index, options, None, None, None)
 }
 
-/// Analyze a file with optional custom weights and thresholds
+/// Analyze a file with optional custom weights and thresholds.
+///
+/// `skip_counter`, when given, is incremented once for every file this call skips (generated
+/// code, oversized, vendored, parser panic, etc.) instead of printing a per-file warning —
+/// callers that want the collapsed-summary behavior pass a shared counter and print one total
+/// afterward; `options.verbose` still prints the per-file detail regardless.
 pub fn analyze_file_with_config(
     path: &Path,
     source_map: &Lrc<SourceMap>,
@@ -28,56 +34,53 @@ pub fn analyze_file_with_config(
     options: &crate::AnalysisOptions,
     weights: Option<&risk::LrsWeights>,
     thresholds: Option<&risk::RiskThresholds>,
+    skip_counter: Option<&AtomicUsize>,
 ) -> Result<Vec<report::FunctionRiskReport>> {
     let default_weights = risk::LrsWeights::default();
     let default_thresholds = risk::RiskThresholds::default();
     let w = weights.unwrap_or(&default_weights);
     let t = thresholds.unwrap_or(&default_thresholds);
 
+    let skip = |reason: std::fmt::Arguments| {
+        if options.verbose {
+            eprintln!("warning: skipping {} — {}", path.display(), reason);
+        }
+        if let Some(counter) = skip_counter {
+            counter.fetch_add(1, Ordering::Relaxed);
+        }
+    };
+
     let src = std::fs::read_to_string(path)
         .with_context(|| format!("Failed to read file: {}", path.display()))?;
 
     if src.len() > MAX_SOURCE_BYTES {
-        eprintln!(
-            "warning: skipping {} — file is {} MiB (limit {} MiB); likely generated",
-            path.display(),
+        skip(format_args!(
+            "file is {} MiB (limit {} MiB); likely generated",
             src.len() / (1024 * 1024),
             MAX_SOURCE_BYTES / (1024 * 1024)
-        );
+        ));
         return Ok(vec![]);
     }
     if let Some(marker) = generated_file_marker(&src) {
-        eprintln!(
-            "warning: skipping {} — header marks it as generated code ({})",
-            path.display(),
-            marker
-        );
+        skip(format_args!("header marks it as generated code ({marker})"));
         return Ok(vec![]);
     }
 
     if is_xml_with_ts_extension(path, &src) {
-        eprintln!(
-            "warning: skipping {} — an XML file (Qt translation), not TypeScript",
-            path.display()
-        );
+        skip(format_args!("an XML file (Qt translation), not TypeScript"));
         return Ok(vec![]);
     }
 
     let (max_line, long_line_count) = long_line_stats(&src, 1000);
     if long_line_count >= 3 {
-        eprintln!(
-            "warning: skipping {} — looks minified or machine-generated \
-             ({} lines exceed 1000 chars, max: {})",
-            path.display(),
-            long_line_count,
-            max_line
-        );
+        skip(format_args!(
+            "looks minified or machine-generated ({long_line_count} lines exceed 1000 chars, max: {max_line})"
+        ));
         return Ok(vec![]);
     } else if looks_vendored(path) {
-        eprintln!(
-            "warning: skipping {} — path suggests vendored or generated third-party code",
-            path.display()
-        );
+        skip(format_args!(
+            "path suggests vendored or generated third-party code"
+        ));
         return Ok(vec![]);
     }
 
@@ -93,13 +96,10 @@ pub fn analyze_file_with_config(
     if let Some(limit) = nesting_limit(language) {
         let depth = max_bracket_depth(&src, limit);
         if depth > limit {
-            eprintln!(
-                "warning: skipping {} — nesting is deeper than {} levels, which can overflow the stack \
-                 in the {} parser",
-                path.display(),
-                limit,
+            skip(format_args!(
+                "nesting is deeper than {limit} levels, which can overflow the stack in the {} parser",
                 language.name()
-            );
+            ));
             return Ok(vec![]);
         }
     }
@@ -118,11 +118,7 @@ pub fn analyze_file_with_config(
                 .map(|s| s.to_string())
                 .or_else(|| panic_payload.downcast_ref::<String>().cloned())
                 .unwrap_or_else(|| "unknown panic".to_string());
-            eprintln!(
-                "warning: skipping {} — parser panicked: {}",
-                path.display(),
-                msg
-            );
+            skip(format_args!("parser panicked: {msg}"));
             return Ok(vec![]);
         }
     };
@@ -634,5 +630,83 @@ mod generated_file_tests {
         assert!(!out.contains("class") && !out.contains("::"));
         assert!(out.contains("int a;") && out.contains("char *s ="));
         assert_eq!(out.matches('\n').count(), 2);
+    }
+}
+
+#[cfg(test)]
+mod skip_counter_tests {
+    use super::*;
+    use crate::AnalysisOptions;
+    use std::sync::atomic::AtomicUsize;
+
+    fn write_temp(name: &str, contents: &str) -> std::path::PathBuf {
+        let dir = std::env::temp_dir().join(format!(
+            "hotspots-skip-counter-test-{}-{}",
+            std::process::id(),
+            name
+        ));
+        std::fs::write(&dir, contents).unwrap();
+        dir
+    }
+
+    /// A generated file is skipped and tallied in `skip_counter` without printing
+    /// per-file detail when `verbose` is off — the collapsed-summary case.
+    #[test]
+    fn generated_file_increments_counter_without_verbose() {
+        let path = write_temp("generated.ts", "// @generated by tool\nfunction f() {}\n");
+        let options = AnalysisOptions {
+            min_lrs: None,
+            top_n: None,
+            file_allowlist: None,
+            verbose: false,
+        };
+        let cm: Lrc<SourceMap> = Default::default();
+        let counter = AtomicUsize::new(0);
+        let reports =
+            analyze_file_with_config(&path, &cm, 0, &options, None, None, Some(&counter)).unwrap();
+        assert_eq!(reports.len(), 0);
+        assert_eq!(counter.load(Ordering::Relaxed), 1);
+        std::fs::remove_file(&path).ok();
+    }
+
+    /// Without a `skip_counter`, a skip is still silent (no panic, no eprintln
+    /// expectation enforced here, just that the call succeeds) — the default
+    /// `analyze_file` path, which passes `None` for the counter.
+    #[test]
+    fn generated_file_skip_without_counter_still_returns_empty() {
+        let path = write_temp(
+            "generated-no-counter.ts",
+            "// @generated by tool\nfunction f() {}\n",
+        );
+        let options = AnalysisOptions {
+            min_lrs: None,
+            top_n: None,
+            file_allowlist: None,
+            verbose: false,
+        };
+        let cm: Lrc<SourceMap> = Default::default();
+        let reports = analyze_file_with_config(&path, &cm, 0, &options, None, None, None).unwrap();
+        assert_eq!(reports.len(), 0);
+        std::fs::remove_file(&path).ok();
+    }
+
+    /// A file that is neither generated nor otherwise skipped does not touch the
+    /// skip counter.
+    #[test]
+    fn ordinary_file_does_not_increment_counter() {
+        let path = write_temp("ordinary.ts", "function f() { return 1; }\n");
+        let options = AnalysisOptions {
+            min_lrs: None,
+            top_n: None,
+            file_allowlist: None,
+            verbose: false,
+        };
+        let cm: Lrc<SourceMap> = Default::default();
+        let counter = AtomicUsize::new(0);
+        let reports =
+            analyze_file_with_config(&path, &cm, 0, &options, None, None, Some(&counter)).unwrap();
+        assert_eq!(reports.len(), 1);
+        assert_eq!(counter.load(Ordering::Relaxed), 0);
+        std::fs::remove_file(&path).ok();
     }
 }

@@ -86,6 +86,7 @@ fn test_golden(fixture_name: &str) {
         min_lrs: None,
         top_n: None,
         file_allowlist: None,
+        verbose: false,
     };
 
     let reports = analyze(&fixture, options)
@@ -159,11 +160,13 @@ fn test_golden_determinism() {
         min_lrs: None,
         top_n: None,
         file_allowlist: None,
+        verbose: false,
     };
     let options2 = AnalysisOptions {
         min_lrs: None,
         top_n: None,
         file_allowlist: None,
+        verbose: false,
     };
 
     let reports1 = analyze(&fixture, options1).unwrap();
@@ -195,6 +198,7 @@ fn test_go_golden(fixture_name: &str) {
         min_lrs: None,
         top_n: None,
         file_allowlist: None,
+        verbose: false,
     };
 
     let reports = analyze(&fixture, options)
@@ -254,11 +258,13 @@ fn test_go_golden_determinism() {
         min_lrs: None,
         top_n: None,
         file_allowlist: None,
+        verbose: false,
     };
     let options2 = AnalysisOptions {
         min_lrs: None,
         top_n: None,
         file_allowlist: None,
+        verbose: false,
     };
 
     let reports1 = analyze(&fixture, options1).unwrap();
@@ -290,6 +296,7 @@ fn test_rust_golden(fixture_name: &str) {
         min_lrs: None,
         top_n: None,
         file_allowlist: None,
+        verbose: false,
     };
 
     let reports = analyze(&fixture, options)
@@ -349,11 +356,13 @@ fn test_rust_golden_determinism() {
         min_lrs: None,
         top_n: None,
         file_allowlist: None,
+        verbose: false,
     };
     let options2 = AnalysisOptions {
         min_lrs: None,
         top_n: None,
         file_allowlist: None,
+        verbose: false,
     };
 
     let reports1 = analyze(&fixture, options1).unwrap();
@@ -387,6 +396,7 @@ fn test_java_golden(fixture_name: &str) {
         min_lrs: None,
         top_n: None,
         file_allowlist: None,
+        verbose: false,
     };
 
     let reports = analyze(&fixture, options)
@@ -449,6 +459,7 @@ fn test_java_golden_anonymous_class() {
         min_lrs: None,
         top_n: None,
         file_allowlist: None,
+        verbose: false,
     };
 
     let reports = analyze(&fixture, options)
@@ -488,6 +499,7 @@ fn test_java_golden_java_specific() {
         min_lrs: None,
         top_n: None,
         file_allowlist: None,
+        verbose: false,
     };
 
     let reports = analyze(&fixture, options)
@@ -527,6 +539,7 @@ fn test_java_golden_switch_and_ternary() {
         min_lrs: None,
         top_n: None,
         file_allowlist: None,
+        verbose: false,
     };
 
     let reports = analyze(&fixture, options)
@@ -563,11 +576,13 @@ fn test_java_golden_determinism() {
         min_lrs: None,
         top_n: None,
         file_allowlist: None,
+        verbose: false,
     };
     let options2 = AnalysisOptions {
         min_lrs: None,
         top_n: None,
         file_allowlist: None,
+        verbose: false,
     };
 
     let reports1 = analyze(&fixture, options1).unwrap();
@@ -599,6 +614,7 @@ fn test_python_golden(fixture_name: &str) {
         min_lrs: None,
         top_n: None,
         file_allowlist: None,
+        verbose: false,
     };
 
     let reports = analyze(&fixture, options)
@@ -673,11 +689,13 @@ fn test_python_golden_determinism() {
         min_lrs: None,
         top_n: None,
         file_allowlist: None,
+        verbose: false,
     };
     let options2 = AnalysisOptions {
         min_lrs: None,
         top_n: None,
         file_allowlist: None,
+        verbose: false,
     };
 
     let reports1 = analyze(&fixture, options1).unwrap();
@@ -707,6 +725,7 @@ fn test_golden_call_graph_deduplication() {
         min_lrs: None,
         top_n: None,
         file_allowlist: None,
+        verbose: false,
     };
     let reports = analyze(&fixture, options).expect("analysis should succeed");
 
@@ -746,6 +765,7 @@ fn test_go_golden_call_graph_deduplication() {
         min_lrs: None,
         top_n: None,
         file_allowlist: None,
+        verbose: false,
     };
     let reports = analyze(&fixture, options).expect("analysis should succeed");
 
@@ -776,11 +796,13 @@ fn test_extended_metrics_determinism() {
             min_lrs: None,
             top_n: None,
             file_allowlist: None,
+            verbose: false,
         };
         let options2 = AnalysisOptions {
             min_lrs: None,
             top_n: None,
             file_allowlist: None,
+            verbose: false,
         };
         let reports1 = analyze(&fixture, options1)
             .unwrap_or_else(|e| panic!("failed to analyze {}: {}", fixture_name, e));
@@ -823,6 +845,7 @@ fn test_vue_golden(fixture_name: &str) {
         min_lrs: None,
         top_n: None,
         file_allowlist: None,
+        verbose: false,
     };
 
     let reports = analyze(&fixture, options)
@@ -893,6 +916,7 @@ function add(a: number, b: number): number {
             min_lrs: None,
             top_n: None,
             file_allowlist: None,
+            verbose: false,
         },
     )
     .expect("Vue analysis failed");
@@ -902,6 +926,7 @@ function add(a: number, b: number): number {
             min_lrs: None,
             top_n: None,
             file_allowlist: None,
+            verbose: false,
         },
     )
     .expect("TS analysis failed");
@@ -966,6 +991,7 @@ fn test_astro_golden(fixture_name: &str) {
         min_lrs: None,
         top_n: None,
         file_allowlist: None,
+        verbose: false,
     };
 
     let reports = analyze(&fixture, options)
@@ -1026,6 +1052,7 @@ function add(a: number, b: number): number {
             min_lrs: None,
             top_n: None,
             file_allowlist: None,
+            verbose: false,
         },
     )
     .expect("Astro analysis failed");
@@ -1035,6 +1062,7 @@ function add(a: number, b: number): number {
             min_lrs: None,
             top_n: None,
             file_allowlist: None,
+            verbose: false,
         },
     )
     .expect("TS analysis failed");
@@ -1094,6 +1122,7 @@ fn test_csharp_golden(fixture_name: &str) {
         min_lrs: None,
         top_n: None,
         file_allowlist: None,
+        verbose: false,
     };
 
     let reports = analyze(&fixture, options)
@@ -1146,12 +1175,14 @@ fn test_csharp_golden_determinism() {
         min_lrs: None,
         top_n: None,
         file_allowlist: None,
+        verbose: false,
     };
     let reports1 = analyze(&fixture, options).unwrap();
     let options = AnalysisOptions {
         min_lrs: None,
         top_n: None,
         file_allowlist: None,
+        verbose: false,
     };
     let reports2 = analyze(&fixture, options).unwrap();
 
@@ -1182,6 +1213,7 @@ fn test_c_golden(fixture_name: &str) {
         min_lrs: None,
         top_n: None,
         file_allowlist: None,
+        verbose: false,
     };
 
     let reports = analyze(&fixture, options)
@@ -1239,12 +1271,14 @@ fn test_c_golden_determinism() {
         min_lrs: None,
         top_n: None,
         file_allowlist: None,
+        verbose: false,
     };
     let reports1 = analyze(&fixture, options).unwrap();
     let options = AnalysisOptions {
         min_lrs: None,
         top_n: None,
         file_allowlist: None,
+        verbose: false,
     };
     let reports2 = analyze(&fixture, options).unwrap();
 
@@ -1270,6 +1304,7 @@ fn test_php_golden(fixture_name: &str) {
         min_lrs: None,
         top_n: None,
         file_allowlist: None,
+        verbose: false,
     };
 
     let reports = analyze(&fixture, options)
@@ -1337,12 +1372,14 @@ fn test_php_golden_determinism() {
         min_lrs: None,
         top_n: None,
         file_allowlist: None,
+        verbose: false,
     };
     let reports1 = analyze(&fixture, options).unwrap();
     let options = AnalysisOptions {
         min_lrs: None,
         top_n: None,
         file_allowlist: None,
+        verbose: false,
     };
     let reports2 = analyze(&fixture, options).unwrap();
 
