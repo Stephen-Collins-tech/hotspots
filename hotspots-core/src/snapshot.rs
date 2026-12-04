@@ -1551,28 +1551,67 @@ pub fn hotspots_dir(repo_root: &Path) -> PathBuf {
     repo_root.join(".hotspots")
 }
 
-/// Ensure `.hotspots/` is listed in the repo root's `.gitignore`, so it
-/// doesn't show up as an untracked directory after the first analysis run.
-/// Idempotent and best-effort: a missing or unwritable `.gitignore` is not
-/// an error, since this is a convenience, not a correctness requirement.
-pub fn ensure_gitignored(repo_root: &Path) {
-    let gitignore_path = repo_root.join(".gitignore");
-    let existing = std::fs::read_to_string(&gitignore_path).unwrap_or_default();
-    let already_ignored = existing.lines().any(|line| {
+/// Returns true if `lines` already contains a bare or rooted `.hotspots`
+/// ignore entry (`.hotspots`, `.hotspots/`, `/.hotspots`, or `/.hotspots/`).
+fn has_hotspots_ignore_entry(contents: &str) -> bool {
+    contents.lines().any(|line| {
         matches!(
             line.trim(),
             ".hotspots" | ".hotspots/" | "/.hotspots" | "/.hotspots/"
         )
-    });
-    if already_ignored {
-        return;
+    })
+}
+
+/// Append a `.hotspots/` entry to the file at `path` if it isn't already
+/// ignored there. Returns true if the file was modified. Best-effort: a
+/// missing parent directory or unwritable file is not an error.
+fn append_hotspots_ignore_entry(path: &Path) -> bool {
+    let existing = std::fs::read_to_string(path).unwrap_or_default();
+    if has_hotspots_ignore_entry(&existing) {
+        return false;
     }
     let mut updated = existing;
     if !updated.is_empty() && !updated.ends_with('\n') {
         updated.push('\n');
     }
     updated.push_str(".hotspots/\n");
-    let _ = std::fs::write(&gitignore_path, updated);
+    if let Some(parent) = path.parent() {
+        let _ = std::fs::create_dir_all(parent);
+    }
+    std::fs::write(path, updated).is_ok()
+}
+
+/// Ensure `.hotspots/` is ignored by git, so it doesn't show up as an
+/// untracked directory after the first analysis run. Idempotent and
+/// best-effort: a missing or unwritable file is not an error, since this is
+/// a convenience, not a correctness requirement.
+///
+/// By default this appends to the repo root's `.gitignore` (a file tracked
+/// and shared with the rest of the team) and prints a one-line notice to
+/// stderr when it actually does so, since mutating a tracked file is a
+/// user-visible side effect. When `skip_gitignore_file` is true (set via
+/// `--no-gitignore` or the `gitignore: false` config key), `.gitignore` is
+/// left untouched; hotspots falls back to `.git/info/exclude`, a local-only
+/// ignore file that git never tracks or shares, so `.hotspots/` still
+/// doesn't show up as untracked.
+pub fn ensure_gitignored(repo_root: &Path, skip_gitignore_file: bool) {
+    if skip_gitignore_file {
+        let exclude_path = repo_root.join(".git").join("info").join("exclude");
+        if append_hotspots_ignore_entry(&exclude_path) {
+            eprintln!(
+                "note: added .hotspots/ to {} (--no-gitignore was set)",
+                exclude_path.display()
+            );
+        }
+        return;
+    }
+    let gitignore_path = repo_root.join(".gitignore");
+    if append_hotspots_ignore_entry(&gitignore_path) {
+        eprintln!(
+            "note: added .hotspots/ to {} (use --no-gitignore or config \"gitignore\": false to opt out)",
+            gitignore_path.display()
+        );
+    }
 }
 
 #[cfg(test)]
@@ -1582,7 +1621,7 @@ mod ensure_gitignored_tests {
     #[test]
     fn creates_gitignore_with_entry_when_missing() {
         let dir = tempfile::tempdir().unwrap();
-        ensure_gitignored(dir.path());
+        ensure_gitignored(dir.path(), false);
         let contents = std::fs::read_to_string(dir.path().join(".gitignore")).unwrap();
         assert!(contents.contains(".hotspots/"));
     }
@@ -1591,7 +1630,7 @@ mod ensure_gitignored_tests {
     fn appends_entry_to_existing_gitignore() {
         let dir = tempfile::tempdir().unwrap();
         std::fs::write(dir.path().join(".gitignore"), "target/\n").unwrap();
-        ensure_gitignored(dir.path());
+        ensure_gitignored(dir.path(), false);
         let contents = std::fs::read_to_string(dir.path().join(".gitignore")).unwrap();
         assert!(contents.contains("target/"));
         assert!(contents.contains(".hotspots/"));
@@ -1601,7 +1640,7 @@ mod ensure_gitignored_tests {
     fn is_idempotent_when_already_present() {
         let dir = tempfile::tempdir().unwrap();
         std::fs::write(dir.path().join(".gitignore"), "target/\n.hotspots/\n").unwrap();
-        ensure_gitignored(dir.path());
+        ensure_gitignored(dir.path(), false);
         let contents = std::fs::read_to_string(dir.path().join(".gitignore")).unwrap();
         assert_eq!(contents.matches(".hotspots/").count(), 1);
     }
@@ -1611,7 +1650,7 @@ mod ensure_gitignored_tests {
         for variant in [".hotspots", ".hotspots/", "/.hotspots", "/.hotspots/"] {
             let dir = tempfile::tempdir().unwrap();
             std::fs::write(dir.path().join(".gitignore"), format!("{variant}\n")).unwrap();
-            ensure_gitignored(dir.path());
+            ensure_gitignored(dir.path(), false);
             let contents = std::fs::read_to_string(dir.path().join(".gitignore")).unwrap();
             assert_eq!(
                 contents,
@@ -1624,7 +1663,51 @@ mod ensure_gitignored_tests {
     #[test]
     fn missing_dir_does_not_panic() {
         // Best-effort: no repo_root/.gitignore parent to write into.
-        ensure_gitignored(std::path::Path::new("/nonexistent/path/for/test"));
+        ensure_gitignored(std::path::Path::new("/nonexistent/path/for/test"), false);
+    }
+
+    #[test]
+    fn skip_gitignore_file_leaves_gitignore_untouched() {
+        let dir = tempfile::tempdir().unwrap();
+        ensure_gitignored(dir.path(), true);
+        assert!(
+            !dir.path().join(".gitignore").exists(),
+            ".gitignore must not be created when skip_gitignore_file is set"
+        );
+    }
+
+    #[test]
+    fn skip_gitignore_file_falls_back_to_git_info_exclude() {
+        let dir = tempfile::tempdir().unwrap();
+        std::fs::create_dir_all(dir.path().join(".git").join("info")).unwrap();
+        ensure_gitignored(dir.path(), true);
+        let exclude_path = dir.path().join(".git").join("info").join("exclude");
+        let contents = std::fs::read_to_string(&exclude_path).unwrap();
+        assert!(contents.contains(".hotspots/"));
+        assert!(!dir.path().join(".gitignore").exists());
+    }
+
+    #[test]
+    fn skip_gitignore_file_is_idempotent_on_info_exclude() {
+        let dir = tempfile::tempdir().unwrap();
+        let info_dir = dir.path().join(".git").join("info");
+        std::fs::create_dir_all(&info_dir).unwrap();
+        std::fs::write(info_dir.join("exclude"), ".hotspots/\n").unwrap();
+        ensure_gitignored(dir.path(), true);
+        let contents = std::fs::read_to_string(info_dir.join("exclude")).unwrap();
+        assert_eq!(contents.matches(".hotspots/").count(), 1);
+    }
+
+    #[test]
+    fn skip_gitignore_file_creates_info_dir_if_missing() {
+        // .git/info doesn't exist until a real git repo creates it; this
+        // should still work best-effort when a caller creates .git first.
+        let dir = tempfile::tempdir().unwrap();
+        std::fs::create_dir_all(dir.path().join(".git")).unwrap();
+        ensure_gitignored(dir.path(), true);
+        let exclude_path = dir.path().join(".git").join("info").join("exclude");
+        let contents = std::fs::read_to_string(&exclude_path).unwrap();
+        assert!(contents.contains(".hotspots/"));
     }
 }
 
@@ -1793,8 +1876,13 @@ pub fn atomic_write_bytes(path: &Path, contents: &[u8]) -> Result<()> {
 /// - `force` is false and snapshot file already exists with different content
 /// - Schema version mismatch (if reading existing file)
 /// - I/O errors during write
-pub fn persist_snapshot(repo_root: &Path, snapshot: &Snapshot, force: bool) -> Result<()> {
-    ensure_gitignored(repo_root);
+pub fn persist_snapshot(
+    repo_root: &Path,
+    snapshot: &Snapshot,
+    force: bool,
+    skip_gitignore_file: bool,
+) -> Result<()> {
+    ensure_gitignored(repo_root, skip_gitignore_file);
     let snapshot_path = snapshot_path(repo_root, snapshot.commit_sha());
 
     // Normalize through a parse-reserialize cycle to produce a canonical form.

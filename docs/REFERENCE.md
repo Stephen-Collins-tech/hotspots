@@ -33,6 +33,7 @@ used to be `--mode snapshot` (the only mode that survived #375's removal of `--m
 | `--axes` | off | Print three independent ranked sections — Risk, Coupling, Ownership — instead of a single merged list. Files may appear in more than one section; overlap is not deduplicated. `--top` controls section size |
 | `--cold-start` | off | Gini/label-density-gated ranking with no trained ranker required — see [Cold-Start Ranking](#cold-start-ranking) |
 | `--no-hints` | off | Suppress informational stderr hints (e.g. the train-eligibility hint below) |
+| `--no-gitignore` | off | Don't add `.hotspots/` to `.gitignore` (hotspots does this once, on first write, and prints a one-line stderr notice when it does). Falls back to a local-only entry in `.git/info/exclude` instead, so `.hotspots/` still doesn't show up as untracked. Same effect as the config file's `"gitignore": false` |
 
 **Ownership risk** (was `hotspots coordinate`; see below):
 
@@ -687,7 +688,8 @@ add them under `exclude` if you want them gone.
     "critical_introduction": "warn",
     "critical_introduction_reason": "eval/ scripts are one-shot research code reviewed case-by-case, not shipped services — approved by @stephenc222 2026-07-06",
     "excessive_risk_regression": "block"
-  }
+  },
+  "gitignore": true
 }
 ```
 
@@ -720,6 +722,13 @@ that it was. `hotspots analyze --validate-config` rejects a downgrade with a mis
 whitespace-only reason. This does not make the override unbypassable — anyone with
 commit access to the config can still weaken it, the same as anyone with access to a CI
 workflow file can remove a required check — but it does mean the change can't be silent.
+
+**`gitignore`:** defaults to `true`. On first write, hotspots adds `.hotspots/` to the
+repo root's `.gitignore` so it doesn't show up as untracked, and prints a one-line notice
+to stderr when it actually does so (idempotent after that — it never appends twice). Set
+to `false` (same effect as the `--no-gitignore` CLI flag) to opt out of touching a tracked
+`.gitignore`; hotspots then falls back to a local-only entry in `.git/info/exclude`, which
+git never tracks or shares, so `.hotspots/` still doesn't show up as untracked.
 
 ---
 

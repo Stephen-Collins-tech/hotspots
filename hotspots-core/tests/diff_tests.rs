@@ -59,7 +59,7 @@ fn make_report(file: &str, func: &str, cc: u32, lrs: f64, band: &str) -> Functio
 }
 
 fn persist_and_load(repo: &std::path::Path, snapshot: &Snapshot) -> Snapshot {
-    snapshot::persist_snapshot(repo, snapshot, false).expect("persist failed");
+    snapshot::persist_snapshot(repo, snapshot, false, false).expect("persist failed");
     snapshot::load_snapshot(repo, snapshot.commit_sha())
         .expect("load failed")
         .expect("snapshot not found")

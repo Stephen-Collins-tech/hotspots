@@ -159,6 +159,13 @@ enum Commands {
         /// Suppress informational hints (e.g. the train-eligibility hint) printed to stderr
         #[arg(long)]
         no_hints: bool,
+
+        /// Don't add `.hotspots/` to the repo's `.gitignore` (printed as a notice to
+        /// stderr when it happens by default). Falls back to a local-only entry in
+        /// `.git/info/exclude` instead, so `.hotspots/` still doesn't show up as
+        /// untracked. Can also be set via the config file's `"gitignore": false`.
+        #[arg(long)]
+        no_gitignore: bool,
     },
     /// Compare analysis snapshots between two git refs
     Diff {
@@ -291,6 +298,7 @@ fn main() -> anyhow::Result<()> {
             validate_config,
             help_agent,
             no_hints,
+            no_gitignore,
         } => cmd::analyze::handle_analyze(AnalyzeArgs {
             path,
             format,
@@ -320,6 +328,7 @@ fn main() -> anyhow::Result<()> {
             validate_config,
             help_agent,
             no_hints,
+            no_gitignore,
         })?,
         Commands::Diff {
             base,

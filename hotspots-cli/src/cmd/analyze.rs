@@ -51,6 +51,9 @@ pub(crate) struct AnalyzeArgs {
     pub help_agent: Option<crate::cmd::agent::AgentAction>,
     /// Suppress the train-eligibility hint (and any other informational stderr hints).
     pub no_hints: bool,
+    /// Skip adding `.hotspots/` to the repo's `.gitignore`; fall back to a
+    /// local-only entry in `.git/info/exclude` instead.
+    pub no_gitignore: bool,
 }
 
 /// Validate flag combinations that are format-specific, or that govern which
@@ -269,6 +272,7 @@ pub(crate) fn handle_analyze(args: AnalyzeArgs) -> anyhow::Result<()> {
         cold_start,
         axes,
         no_hints,
+        no_gitignore,
         ..
     } = args;
 
@@ -342,6 +346,7 @@ pub(crate) fn handle_analyze(args: AnalyzeArgs) -> anyhow::Result<()> {
             skip_touch_metrics: env_flag_set("HOTSPOTS_SKIP_TOUCH_METRICS"),
             skip_gate: env_flag_set("HOTSPOTS_SKIP_GATE"),
             no_hints,
+            skip_gitignore_file: no_gitignore || resolved_config.gitignore_mutation_disabled,
         },
     )
 }
@@ -514,6 +519,9 @@ pub(crate) struct ModeOutputOptions {
     pub skip_touch_metrics: bool,
     pub skip_gate: bool,
     pub no_hints: bool,
+    /// Skip adding `.hotspots/` to the repo's `.gitignore`; fall back to a
+    /// local-only entry in `.git/info/exclude` instead.
+    pub skip_gitignore_file: bool,
 }
 
 pub(crate) fn handle_mode_output(
@@ -558,6 +566,7 @@ fn handle_snapshot_mode(
         top,
         output,
         no_hints,
+        skip_gitignore_file,
         ..
     } = opts;
 
@@ -590,7 +599,7 @@ fn handle_snapshot_mode(
     }
 
     if !pr_context.is_pr && !no_persist {
-        snapshot::persist_snapshot(repo_root, &snapshot, force)
+        snapshot::persist_snapshot(repo_root, &snapshot, force, skip_gitignore_file)
             .context("failed to persist snapshot")?;
         snapshot::append_to_index(repo_root, &snapshot).context("failed to update index")?;
     }
@@ -1271,8 +1280,13 @@ pub(crate) fn analyze_and_persist_at_ref_scoped(
         .with_context(|| format!("enrichment failed for ref {sha}"))?;
 
     // Persist into the *real* repo's .hotspots/ directory, not the worktree.
-    hotspots_core::snapshot::persist_snapshot(repo_root, &snapshot, false)
-        .with_context(|| format!("failed to persist snapshot for {sha}"))?;
+    hotspots_core::snapshot::persist_snapshot(
+        repo_root,
+        &snapshot,
+        false,
+        resolved_config.gitignore_mutation_disabled,
+    )
+    .with_context(|| format!("failed to persist snapshot for {sha}"))?;
     hotspots_core::snapshot::append_to_index(repo_root, &snapshot)
         .with_context(|| format!("failed to update index for {sha}"))?;
 
@@ -1472,6 +1486,7 @@ mod validate_analyze_flags_tests {
             validate_config: false,
             help_agent: None,
             no_hints: false,
+            no_gitignore: false,
         }
     }
 

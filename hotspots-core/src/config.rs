@@ -132,6 +132,13 @@ pub struct HotspotsConfig {
     /// themselves. Must be non-negative and less than `LOW_GINI`.
     #[serde(default)]
     pub cold_start_gini_dead_zone: Option<f64>,
+
+    /// Whether hotspots may add `.hotspots/` to the repo's `.gitignore` on first
+    /// write (default: true). Set to `false` to opt out of mutating a tracked
+    /// `.gitignore`; hotspots then falls back to a local-only entry in
+    /// `.git/info/exclude` so `.hotspots/` still doesn't show up as untracked.
+    #[serde(default)]
+    pub gitignore: Option<bool>,
 }
 
 impl Default for HotspotsConfig {
@@ -144,6 +151,7 @@ impl Default for HotspotsConfig {
             top: None,
             policy: None,
             cold_start_gini_dead_zone: None,
+            gitignore: None,
         }
     }
 }
@@ -227,6 +235,11 @@ pub struct ResolvedConfig {
     /// Whether the loaded config file set an `exclude` key specifically
     /// (as opposed to `exclude` being active only via built-in defaults)
     pub exclude_is_custom: bool,
+    /// When true, hotspots must not add `.hotspots/` to the repo's `.gitignore`;
+    /// it falls back to a local-only `.git/info/exclude` entry instead. Derived
+    /// from `HotspotsConfig::gitignore == Some(false)` (default: false, i.e.
+    /// `.gitignore` mutation is allowed).
+    pub gitignore_mutation_disabled: bool,
 }
 
 impl HotspotsConfig {
@@ -379,6 +392,7 @@ impl HotspotsConfig {
             cold_start_gini_dead_zone: self.cold_start_gini_dead_zone.unwrap_or(0.0),
             config_path: None,
             exclude_is_custom: !self.exclude.is_empty(),
+            gitignore_mutation_disabled: self.gitignore == Some(false),
         })
     }
 }
