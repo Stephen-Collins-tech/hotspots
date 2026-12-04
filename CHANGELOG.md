@@ -12,6 +12,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - Disambiguate eval vs training base-rate labels (#384) (#395)
 - Re-analyze when cached diff snapshot scope is insufficient (#396)
 - Notify and allow opt-out for .gitignore mutation (#399)
+- Collapse per-file generated-code skip warnings to one line (#400)
 
 
 ### Features
