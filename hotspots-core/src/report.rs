@@ -154,6 +154,40 @@ pub fn render_text(reports: &[FunctionRiskReport]) -> String {
     output
 }
 
+/// Minimum number of top-tier (CRITICAL band) functions before a tight
+/// score cluster is worth flagging as saturated.
+const SATURATION_MIN_COUNT: usize = 5;
+
+/// Maximum LRS spread (max - min) across the top tier that counts as
+/// "saturated". Scores this close together mean the relative order among
+/// them is mostly noise rather than a meaningful prioritization signal.
+const SATURATION_MAX_SPREAD: f64 = 1.0;
+
+/// Returns a one-line advisory when at least `SATURATION_MIN_COUNT` scores
+/// are clustered within `SATURATION_MAX_SPREAD` of each other — i.e. the
+/// ranking among them is a coarse prioritization aid, not a precise order.
+/// `scores` should be the LRS values of the top tier only (e.g. CRITICAL
+/// band); callers decide which tier to check.
+pub fn score_saturation_note(scores: &[f64]) -> Option<String> {
+    if scores.len() < SATURATION_MIN_COUNT {
+        return None;
+    }
+    let max = scores.iter().cloned().fold(f64::MIN, f64::max);
+    let min = scores.iter().cloned().fold(f64::MAX, f64::min);
+    let spread = max - min;
+    if spread > SATURATION_MAX_SPREAD {
+        return None;
+    }
+    Some(format!(
+        "Note: {} functions score within {:.2} of each other ({:.2}-{:.2}) — \
+         the ranking among them is a coarse prioritization aid, not a precise order.",
+        scores.len(),
+        SATURATION_MAX_SPREAD,
+        min,
+        max
+    ))
+}
+
 /// Render reports grouped by risk band (CRITICAL → HIGH → MODERATE/LOW).
 ///
 /// MODERATE and LOW are omitted unless `limit` is `usize::MAX` (i.e. `--top 0`).
@@ -254,6 +288,13 @@ pub fn render_text_grouped(reports: &[FunctionRiskReport], limit: usize, color: 
     output.push_str(&render_section(
         "CRITICAL", &critical, col_width, &rel_path, &red,
     ));
+    if !critical.is_empty() {
+        let scores: Vec<f64> = critical.iter().map(|r| r.lrs).collect();
+        if let Some(note) = score_saturation_note(&scores) {
+            output.push_str(&note);
+            output.push_str("\n\n");
+        }
+    }
     output.push_str(&render_section(
         "HIGH", &high, col_width, &rel_path, &yellow,
     ));
@@ -346,6 +387,57 @@ mod tests {
             callees: vec![],
             explanation: None,
         }
+    }
+
+    #[test]
+    fn test_score_saturation_note_none_below_min_count() {
+        // Only 4 scores tightly clustered -- below SATURATION_MIN_COUNT (5).
+        let scores = vec![9.0, 9.1, 9.2, 9.3];
+        assert!(score_saturation_note(&scores).is_none());
+    }
+
+    #[test]
+    fn test_score_saturation_note_none_when_spread_wide() {
+        let scores = vec![9.0, 10.5, 12.0, 14.0, 16.0];
+        assert!(score_saturation_note(&scores).is_none());
+    }
+
+    #[test]
+    fn test_score_saturation_note_fires_when_clustered() {
+        let scores = vec![9.0, 9.2, 9.4, 9.6, 9.8];
+        let note = score_saturation_note(&scores).expect("should flag saturation");
+        assert!(note.contains("5 functions"));
+        assert!(note.contains("coarse prioritization aid"));
+    }
+
+    #[test]
+    fn test_render_text_grouped_includes_saturation_note() {
+        let mut reports = Vec::new();
+        for (i, lrs) in [9.0, 9.1, 9.2, 9.3, 9.4].iter().enumerate() {
+            let mut r = make_report("/repo/src/a.ts", &format!("fn{i}"), (i + 1) as u32, *lrs);
+            r.band = RiskBand::Critical;
+            reports.push(r);
+        }
+        let out = render_text_grouped(&reports, 20, false);
+        assert!(
+            out.contains("coarse prioritization aid"),
+            "saturated CRITICAL tier should surface the note: {out}"
+        );
+    }
+
+    #[test]
+    fn test_render_text_grouped_no_saturation_note_when_spread_out() {
+        let mut reports = Vec::new();
+        for (i, lrs) in [9.0, 11.0, 13.0, 15.0, 17.0].iter().enumerate() {
+            let mut r = make_report("/repo/src/a.ts", &format!("fn{i}"), (i + 1) as u32, *lrs);
+            r.band = RiskBand::Critical;
+            reports.push(r);
+        }
+        let out = render_text_grouped(&reports, 20, false);
+        assert!(
+            !out.contains("coarse prioritization aid"),
+            "spread-out CRITICAL tier should not surface the note: {out}"
+        );
     }
 
     #[test]

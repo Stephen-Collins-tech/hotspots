@@ -405,6 +405,19 @@ fn render_diff_text(delta_val: &Delta, with_policy: bool, explain: bool) -> anyh
         write_diff_row(&mut out, entry, &top_decile_files, explain)?;
     }
 
+    let critical_scores: Vec<f64> = delta_val
+        .deltas
+        .iter()
+        .filter(|e| e.status != FunctionStatus::Unchanged)
+        .filter_map(|e| e.after.as_ref().or(e.before.as_ref()))
+        .filter(|s| s.band == hotspots_core::risk::RiskBand::Critical)
+        .map(|s| s.lrs)
+        .collect();
+    if let Some(note) = hotspots_core::report::score_saturation_note(&critical_scores) {
+        writeln!(out)?;
+        writeln!(out, "{note}")?;
+    }
+
     if with_policy {
         if let Some(ref policy_results) = delta_val.policy {
             writeln!(out)?;
@@ -552,6 +565,83 @@ mod tests {
             band: RiskBand::Moderate,
             line: 1,
         }
+    }
+
+    #[test]
+    fn test_render_diff_text_saturation_note_when_critical_tier_clustered() {
+        // Issue #384 item 14: a tightly-clustered CRITICAL tier should surface
+        // a one-line note that the ranking among those functions is coarse,
+        // not a precise order.
+        let mut deltas = Vec::new();
+        for (i, lrs) in [9.0, 9.1, 9.2, 9.3, 9.4].iter().enumerate() {
+            let mut s = state();
+            s.lrs = *lrs;
+            s.band = RiskBand::Critical;
+            deltas.push(FunctionDeltaEntry {
+                function_id: format!("src/real.go::Fn{i}"),
+                status: FunctionStatus::Modified,
+                before: Some(state()),
+                after: Some(s),
+                delta: None,
+                band_transition: None,
+                suppression_reason: None,
+                rename_hint: None,
+            });
+        }
+
+        let delta_val = Delta {
+            commit: DeltaCommitInfo {
+                sha: "head".to_string(),
+                parent: "base".to_string(),
+            },
+            baseline: false,
+            deltas,
+            policy: None,
+            aggregates: None,
+        };
+
+        let text = render_diff_text(&delta_val, false, false).expect("render");
+        assert!(
+            text.contains("coarse prioritization aid"),
+            "clustered CRITICAL tier should surface the saturation note: {text}"
+        );
+    }
+
+    #[test]
+    fn test_render_diff_text_no_saturation_note_when_critical_tier_spread_out() {
+        let mut deltas = Vec::new();
+        for (i, lrs) in [9.0, 11.0, 13.0, 15.0, 17.0].iter().enumerate() {
+            let mut s = state();
+            s.lrs = *lrs;
+            s.band = RiskBand::Critical;
+            deltas.push(FunctionDeltaEntry {
+                function_id: format!("src/real.go::Fn{i}"),
+                status: FunctionStatus::Modified,
+                before: Some(state()),
+                after: Some(s),
+                delta: None,
+                band_transition: None,
+                suppression_reason: None,
+                rename_hint: None,
+            });
+        }
+
+        let delta_val = Delta {
+            commit: DeltaCommitInfo {
+                sha: "head".to_string(),
+                parent: "base".to_string(),
+            },
+            baseline: false,
+            deltas,
+            policy: None,
+            aggregates: None,
+        };
+
+        let text = render_diff_text(&delta_val, false, false).expect("render");
+        assert!(
+            !text.contains("coarse prioritization aid"),
+            "spread-out CRITICAL tier should not surface the note: {text}"
+        );
     }
 
     #[test]

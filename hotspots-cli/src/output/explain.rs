@@ -123,6 +123,16 @@ pub(crate) fn print_explain_output(
     };
 
     print_section("CRITICAL", &critical, col_width, &red);
+    if !critical.is_empty() {
+        let scores: Vec<f64> = critical
+            .iter()
+            .map(|f| f.activity_risk.unwrap_or(f.lrs))
+            .collect();
+        if let Some(note) = hotspots_core::report::score_saturation_note(&scores) {
+            println!("{note}");
+            println!();
+        }
+    }
     print_section("HIGH", &high, col_width, &yellow);
     if show_all {
         print_section("MEDIUM / LOW", &lower, col_width, &green);

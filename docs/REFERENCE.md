@@ -199,6 +199,12 @@ hotspots: using trained ranker (model class: Ridge)
 
 Once a model is trained, `hotspots analyze . --explain` adds a `✦` phrase line below each CRITICAL/HIGH function — e.g. `✦ Churns heavily and is load-bearing.` — derived from which features rank in the top 20th percentile for that repo. No `✦` lines appear without a trained ranker.
 
+**Score saturation.** `analyze` and `diff` text output add a note after the
+CRITICAL section when 5 or more functions in that tier have LRS scores
+within 1.0 of each other: the ranking order among them is a coarse
+prioritization aid, not a precise order. It does not affect scores, bands,
+or JSON output.
+
 ### Cold-Start Ranking
 
 `hotspots analyze <PATH> --cold-start` produces a ranking without a trained ranker and
