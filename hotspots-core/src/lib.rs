@@ -72,6 +72,10 @@ pub struct AnalysisOptions {
     /// for those aggregates, not a different answer for the scoped files
     /// themselves.
     pub file_allowlist: Option<std::collections::HashSet<std::path::PathBuf>>,
+    /// When true, print one line per skipped file explaining why (generated-code
+    /// detection, size limits, parse failures, etc.) instead of a single summary
+    /// count. Off by default to keep stderr quiet on large repos.
+    pub verbose: bool,
 }
 
 /// Analyze files at the given path with default configuration
@@ -129,6 +133,11 @@ pub fn analyze_with_progress(
     // Parallel file analysis: each worker creates its own SourceMap (Lrc is !Send
     // so it cannot be shared, but creating one per-task on a single thread is safe).
     let counter = AtomicUsize::new(0);
+    // Counts files skipped for benign reasons (generated code, oversized, vendored,
+    // parser panic, etc.) so the per-file "warning: skipping ..." noise can collapse
+    // into one summary line instead of one eprintln per file; `--verbose` still prints
+    // the per-file detail (see `analysis::analyze_file_with_config`).
+    let skipped_benign = AtomicUsize::new(0);
     let mut raw_results: Vec<(usize, &std::path::Path, Result<Vec<FunctionRiskReport>>)> =
         source_files
             .par_iter()
@@ -136,7 +145,13 @@ pub fn analyze_with_progress(
             .map(|(file_index, file_path)| {
                 let cm: Lrc<SourceMap> = Default::default();
                 let result = analysis::analyze_file_with_config(
-                    file_path, &cm, file_index, &options, None, None,
+                    file_path,
+                    &cm,
+                    file_index,
+                    &options,
+                    None,
+                    None,
+                    Some(&skipped_benign),
                 );
                 let done = counter.fetch_add(1, Ordering::Relaxed) + 1;
                 if let Some(f) = progress {
@@ -217,6 +232,13 @@ pub fn analyze_with_progress(
 
     if skipped_files > 0 {
         eprintln!("Skipped {} file(s) due to analysis errors", skipped_files);
+    }
+    let skipped_benign = skipped_benign.load(Ordering::Relaxed);
+    if skipped_benign > 0 {
+        eprintln!(
+            "skipped {} generated/vendored/oversized file(s) (use --verbose to list)",
+            skipped_benign
+        );
     }
     if let Some(line) = summarize_unsupported_files(&ignored) {
         eprintln!("{line}");

@@ -48,6 +48,7 @@ Flags (see docs/REFERENCE.md \"hotspots analyze <path>\" for the full table and 
   --cold-start        Gini-gated ranking strategy for repos with no fix-commit label history
   --no-hints          Suppress informational stderr hints (e.g. the train-eligibility hint)
   --no-gitignore      Don't add .hotspots/ to .gitignore; use .git/info/exclude instead
+  --verbose           print one line per skipped file instead of one collapsed summary line
 
 Absorbed subcommands, now flags on `analyze` instead of their own verbs:
   --files a,b,c / --diff / --staged / --ownership   ownership-risk report for a file set (was

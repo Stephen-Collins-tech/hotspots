@@ -26,6 +26,7 @@ fn test_typescript_javascript_parity() {
             min_lrs: None,
             top_n: None,
             file_allowlist: None,
+            verbose: false,
         };
 
         // Analyze TypeScript version
@@ -37,6 +38,7 @@ fn test_typescript_javascript_parity() {
             min_lrs: None,
             top_n: None,
             file_allowlist: None,
+            verbose: false,
         };
         let js_reports =
             analyze(&js_path, options).unwrap_or_else(|_| panic!("Failed to analyze {}", js_file));
@@ -151,12 +153,14 @@ fn test_javascript_module_extensions() {
         min_lrs: None,
         top_n: None,
         file_allowlist: None,
+        verbose: false,
     };
 
     let options2 = AnalysisOptions {
         min_lrs: None,
         top_n: None,
         file_allowlist: None,
+        verbose: false,
     };
 
     // Both should parse and analyze successfully
@@ -188,12 +192,14 @@ fn test_typescript_module_extensions() {
         min_lrs: None,
         top_n: None,
         file_allowlist: None,
+        verbose: false,
     };
 
     let options2 = AnalysisOptions {
         min_lrs: None,
         top_n: None,
         file_allowlist: None,
+        verbose: false,
     };
 
     // Both should parse and analyze successfully

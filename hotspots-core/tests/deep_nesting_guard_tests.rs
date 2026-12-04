@@ -24,8 +24,9 @@ fn analyze(name: &str, source: String) -> usize {
                 min_lrs: None,
                 top_n: None,
                 file_allowlist: None,
+                verbose: false,
             };
-            analyze_file_with_config(&path, &cm, 0, &options, None, None)
+            analyze_file_with_config(&path, &cm, 0, &options, None, None, None)
                 .expect("deep input must not be an error")
                 .len()
         })

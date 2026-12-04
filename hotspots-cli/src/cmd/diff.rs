@@ -26,6 +26,9 @@ pub(crate) struct DiffArgs {
     pub auto_analyze: bool,
     pub scope_to_diff: bool,
     pub explain: bool,
+    /// Print per-file "skipping ..." detail during auto-analysis instead of one
+    /// collapsed summary line.
+    pub verbose: bool,
 }
 
 pub(crate) fn handle_diff(args: DiffArgs) -> anyhow::Result<()> {
@@ -40,6 +43,7 @@ pub(crate) fn handle_diff(args: DiffArgs) -> anyhow::Result<()> {
         auto_analyze,
         scope_to_diff,
         explain,
+        verbose,
     } = args;
 
     let repo_root = find_repo_root(&std::env::current_dir()?)?;
@@ -101,6 +105,7 @@ pub(crate) fn handle_diff(args: DiffArgs) -> anyhow::Result<()> {
         auto_analyze,
         &resolved_config,
         file_allowlist.as_ref(),
+        verbose,
     );
     let head_snapshot = load_snapshot_or_report(
         &repo_root,
@@ -109,6 +114,7 @@ pub(crate) fn handle_diff(args: DiffArgs) -> anyhow::Result<()> {
         auto_analyze,
         &resolved_config,
         file_allowlist.as_ref(),
+        verbose,
     );
 
     let (base_snapshot, head_snapshot) = match (base_snapshot, head_snapshot) {
@@ -241,6 +247,7 @@ fn load_snapshot_or_report(
     auto_analyze: bool,
     resolved_config: &hotspots_core::config::ResolvedConfig,
     file_allowlist: Option<&std::collections::HashSet<PathBuf>>,
+    verbose: bool,
 ) -> Result<hotspots_core::snapshot::Snapshot, LoadError> {
     match snapshot::load_snapshot(repo_root, sha) {
         Ok(Some(s)) => {
@@ -263,6 +270,7 @@ fn load_snapshot_or_report(
                     sha,
                     resolved_config,
                     file_allowlist,
+                    verbose,
                 )
                 .map_err(|e| {
                     LoadError::Failed(format!(
@@ -286,6 +294,7 @@ fn load_snapshot_or_report(
                     sha,
                     resolved_config,
                     file_allowlist,
+                    verbose,
                 )
                 .map_err(|e| {
                     LoadError::Failed(format!(

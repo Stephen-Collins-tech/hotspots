@@ -166,6 +166,11 @@ enum Commands {
         /// untracked. Can also be set via the config file's `"gitignore": false`.
         #[arg(long)]
         no_gitignore: bool,
+
+        /// Print per-file "skipping ..." detail (generated code, oversized, vendored,
+        /// parser panic, etc.) instead of one collapsed summary line
+        #[arg(long)]
+        verbose: bool,
     },
     /// Compare analysis snapshots between two git refs
     Diff {
@@ -213,6 +218,11 @@ enum Commands {
         /// change) under each changed function
         #[arg(long)]
         explain: bool,
+
+        /// Print per-file "skipping ..." detail during auto-analysis instead of
+        /// one collapsed summary line
+        #[arg(long)]
+        verbose: bool,
     },
     /// Train a local RandomForest ranker from fix-commit history
     Train {
@@ -299,6 +309,7 @@ fn main() -> anyhow::Result<()> {
             help_agent,
             no_hints,
             no_gitignore,
+            verbose,
         } => cmd::analyze::handle_analyze(AnalyzeArgs {
             path,
             format,
@@ -329,6 +340,7 @@ fn main() -> anyhow::Result<()> {
             help_agent,
             no_hints,
             no_gitignore,
+            verbose,
         })?,
         Commands::Diff {
             base,
@@ -341,6 +353,7 @@ fn main() -> anyhow::Result<()> {
             auto_analyze,
             scope_to_diff,
             explain,
+            verbose,
         } => {
             if let Err(e) = cmd::diff::handle_diff(DiffArgs {
                 base,
@@ -353,6 +366,7 @@ fn main() -> anyhow::Result<()> {
                 auto_analyze,
                 scope_to_diff,
                 explain,
+                verbose,
             }) {
                 // POLICY_VIOLATION is reserved for a policy *violation* (see
                 // --policy's --help text and handle_diff's own exit there).

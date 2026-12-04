@@ -34,6 +34,7 @@ used to be `--mode snapshot` (the only mode that survived #375's removal of `--m
 | `--cold-start` | off | Gini/label-density-gated ranking with no trained ranker required — see [Cold-Start Ranking](#cold-start-ranking) |
 | `--no-hints` | off | Suppress informational stderr hints (e.g. the train-eligibility hint below) |
 | `--no-gitignore` | off | Don't add `.hotspots/` to `.gitignore` (hotspots does this once, on first write, and prints a one-line stderr notice when it does). Falls back to a local-only entry in `.git/info/exclude` instead, so `.hotspots/` still doesn't show up as untracked. Same effect as the config file's `"gitignore": false` |
+| `--verbose` | off | Print one line per skipped file (generated code, oversized, vendored, parser panic, etc.) instead of a single collapsed summary line |
 
 **Ownership risk** (was `hotspots coordinate`; see below):
 
@@ -109,6 +110,7 @@ explicitly if auto-detection picks the wrong branch or fails.
 | `--auto-analyze` | Generate missing snapshots via git worktrees |
 | `--scope-to-diff` | With `--auto-analyze`, only analyze files the diff touches (see below) |
 | `--explain` | Print a one-line factor breakdown under each changed function |
+| `--verbose` | With `--auto-analyze`, print one line per skipped file instead of a single collapsed summary line |
 
 Exit codes: 0 = success, 1 = policy failure, 2 = auto-analysis failed, 3 = snapshot missing.
 
