@@ -3,7 +3,7 @@
 //! (256 KiB), so a recursive walk overflows and aborts the test process while the iterative one passes.
 
 use hotspots_core::language::{
-    CParser, CSharpParser, GoParser, JavaParser, LanguageParser, PythonParser,
+    CParser, CSharpParser, CppParser, GoParser, JavaParser, LanguageParser, PhpParser, PythonParser,
 };
 
 const STACK: usize = 256 * 1024;
@@ -86,6 +86,26 @@ fn python_nested_parentheses() {
     discover_on_small_stack(
         || PythonParser::new().unwrap(),
         format!("def f():\n    x = {o}1{c}\n"),
+        1,
+    );
+}
+
+#[test]
+fn cpp_nested_blocks() {
+    let (o, c) = nested("{", "}", 4000);
+    discover_on_small_stack(
+        || CppParser::new().unwrap(),
+        format!("void f() {{ {o}int x;{c} }}"),
+        1,
+    );
+}
+
+#[test]
+fn php_nested_blocks() {
+    let (o, c) = nested("{", "}", 4000);
+    discover_on_small_stack(
+        || PhpParser::new().unwrap(),
+        format!("<?php function f() {{ {o}{c} }}"),
         1,
     );
 }

@@ -60,6 +60,25 @@ fn go_blocks_deeper_than_the_limit_are_skipped() {
     );
 }
 
+fn python_nested_ifs(levels: usize) -> String {
+    let mut src = String::from("def f(x):\n");
+    for i in 0..levels {
+        src.push_str(&format!("{}if x:\n", "    ".repeat(i + 1)));
+    }
+    src.push_str(&format!("{}return x\n", "    ".repeat(levels + 1)));
+    src
+}
+
+#[test]
+fn python_indentation_wider_than_the_parser_tracks_is_skipped() {
+    assert_eq!(analyze("deep.py", python_nested_ifs(80)), 0);
+}
+
+#[test]
+fn python_ordinary_indentation_is_still_analyzed() {
+    assert_eq!(analyze("ok.py", python_nested_ifs(20)), 1);
+}
+
 #[test]
 fn ordinary_nesting_is_still_analyzed() {
     let rust = "fn f(x: i32) -> i32 { if x > 0 { match x { 1 => 1, _ => { (x + 1) * 2 } } } else { 0 } }\n";

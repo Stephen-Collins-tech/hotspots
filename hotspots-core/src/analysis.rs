@@ -104,6 +104,13 @@ pub fn analyze_file_with_config(
         }
     }
 
+    if language == Language::Python && max_indent_column(&src) > PYTHON_MAX_INDENT_COLUMN {
+        skip(format_args!(
+            "indentation is wider than {PYTHON_MAX_INDENT_COLUMN} columns, beyond what the Python parser can track"
+        ));
+        return Ok(vec![]);
+    }
+
     let parser = create_parser(language, source_map)?;
 
     let parse_result = panic::catch_unwind(AssertUnwindSafe(|| {
@@ -232,6 +239,30 @@ fn nesting_limit(language: Language) -> Option<usize> {
         Language::Go => Some(5_000),
         _ => None,
     }
+}
+
+/// Widest indentation tree-sitter-python's scanner tracks reliably. Past this it stores indent
+/// widths in a single byte and the parse collapses into an error node, so a file's functions would
+/// silently vanish from the results instead of being reported as skipped.
+const PYTHON_MAX_INDENT_COLUMN: usize = 255;
+
+/// Widest leading-whitespace column of any non-blank line (a tab advances to the next multiple of 8).
+fn max_indent_column(src: &str) -> usize {
+    src.lines()
+        .filter(|line| !line.trim().is_empty())
+        .map(|line| {
+            line.bytes()
+                .take_while(|b| matches!(b, b' ' | b'\t'))
+                .fold(0usize, |col, b| {
+                    if b == b'\t' {
+                        (col / 8 + 1) * 8
+                    } else {
+                        col + 1
+                    }
+                })
+        })
+        .max()
+        .unwrap_or(0)
 }
 
 /// Maximum nesting of `()`, `[]` and `{}` in `src`, stopping as soon as it exceeds `stop_after`.
@@ -582,6 +613,16 @@ mod generated_file_tests {
         assert_eq!(max_bracket_depth("}}}{", 100), 1);
         let deep = "{".repeat(5000);
         assert!(max_bracket_depth(&deep, 100) > 100);
+    }
+
+    #[test]
+    fn max_indent_column_measures_spaces_and_tabs_and_ignores_blank_lines() {
+        assert_eq!(max_indent_column("def f():\n    x = 1\n"), 4);
+        assert_eq!(max_indent_column("\tx\n"), 8);
+        assert_eq!(max_indent_column("  \tx\n"), 8);
+        assert_eq!(max_indent_column(&format!("{}\nx\n", " ".repeat(500))), 0);
+        assert!(max_indent_column(&format!("{}x\n", " ".repeat(300))) > PYTHON_MAX_INDENT_COLUMN);
+        assert!(max_indent_column(&format!("{}x\n", " ".repeat(240))) <= PYTHON_MAX_INDENT_COLUMN);
     }
 
     #[test]
