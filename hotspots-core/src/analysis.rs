@@ -225,7 +225,9 @@ fn long_line_stats(src: &str, threshold: usize) -> (usize, usize) {
 /// recurse too; none of that is ours to make iterative. Measured on the 32 MiB worker stacks the
 /// CLI uses, overflow starts near 1,600 nested blocks for Rust, 2,600 nested parentheses for
 /// TypeScript and 11,000 nested blocks for Go. These limits sit well below those, and far above
-/// anything hand-written. This is a mitigation, not a fix: a single expression with tens of
+/// anything hand-written. The tree-sitter languages (Java, C#, C, C++, Python) analyzed cleanly to
+/// 32,000 nested levels on those stacks and overflowed at 64,000, so they share a 10,000 limit.
+/// This is a mitigation, not a fix: a single expression with tens of
 /// thousands of operators and no brackets can still overflow.
 fn nesting_limit(language: Language) -> Option<usize> {
     match language {
@@ -237,6 +239,12 @@ fn nesting_limit(language: Language) -> Option<usize> {
         | Language::Vue
         | Language::Astro => Some(1_500),
         Language::Go => Some(5_000),
+        Language::Java
+        | Language::CSharp
+        | Language::C
+        | Language::CHeader
+        | Language::Cpp
+        | Language::Python => Some(10_000),
         _ => None,
     }
 }
@@ -630,7 +638,9 @@ mod generated_file_tests {
         assert!(nesting_limit(Language::Rust).is_some());
         assert!(nesting_limit(Language::TypeScript).is_some());
         assert!(nesting_limit(Language::Go).is_some());
-        assert!(nesting_limit(Language::Java).is_none());
+        assert!(nesting_limit(Language::Java).is_some());
+        assert!(nesting_limit(Language::Python).is_some());
+        assert!(nesting_limit(Language::Php).is_none());
     }
 
     #[test]

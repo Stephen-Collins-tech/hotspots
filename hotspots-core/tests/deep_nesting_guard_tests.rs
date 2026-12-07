@@ -86,3 +86,52 @@ fn ordinary_nesting_is_still_analyzed() {
     let ts = "function f(x: number) { if (x > 0) { return ((x + 1) * 2); } return 0; }\n";
     assert_eq!(analyze("ok.ts", ts.to_string()), 1);
 }
+
+fn blocks(n: usize) -> (String, String) {
+    ("{".repeat(n), "}".repeat(n))
+}
+
+#[test]
+fn java_deep_blocks_complete() {
+    let (o, c) = blocks(20_000);
+    let _ = analyze(
+        "deep.java",
+        format!("class A {{ void f() {{ {o}int x;{c} }} }}\n"),
+    );
+}
+
+#[test]
+fn csharp_deep_blocks_complete() {
+    let (o, c) = blocks(20_000);
+    let _ = analyze(
+        "deep.cs",
+        format!("class A {{ void F() {{ {o}int x;{c} }} }}\n"),
+    );
+}
+
+#[test]
+fn c_deep_blocks_complete() {
+    let (o, c) = blocks(20_000);
+    let _ = analyze("deep.c", format!("void f(void) {{ {o}int x;{c} }}\n"));
+}
+
+#[test]
+fn cpp_deep_blocks_complete() {
+    let (o, c) = blocks(20_000);
+    let _ = analyze("deep.cpp", format!("void f() {{ {o}int x;{c} }}\n"));
+}
+
+#[test]
+fn php_deep_blocks_complete() {
+    let (o, c) = blocks(20_000);
+    let _ = analyze(
+        "deep.php",
+        format!("<?php function f() {{ {o}$x = 1;{c} }}\n"),
+    );
+}
+
+#[test]
+fn python_deep_parentheses_complete() {
+    let (o, c) = ("(".repeat(20_000), ")".repeat(20_000));
+    let _ = analyze("deep-parens.py", format!("def f():\n    x = {o}1{c}\n"));
+}
