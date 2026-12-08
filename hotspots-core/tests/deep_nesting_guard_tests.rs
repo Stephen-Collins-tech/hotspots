@@ -10,14 +10,19 @@ use std::path::PathBuf;
 use swc_common::{sync::Lrc, SourceMap};
 
 const STACK: usize = 4 * 1024 * 1024;
+const CHAIN_STACK: usize = 1024 * 1024;
 
 fn analyze(name: &str, source: String) -> usize {
+    analyze_on(STACK, name, source)
+}
+
+fn analyze_on(stack: usize, name: &str, source: String) -> usize {
     let dir = std::env::temp_dir().join(format!("hotspots-deep-{}-{}", std::process::id(), name));
     std::fs::create_dir_all(&dir).unwrap();
     let path: PathBuf = dir.join(name);
     std::fs::write(&path, source).unwrap();
     let handle = std::thread::Builder::new()
-        .stack_size(STACK)
+        .stack_size(stack)
         .spawn(move || {
             let cm: Lrc<SourceMap> = Default::default();
             let options = AnalysisOptions {
@@ -134,4 +139,108 @@ fn php_deep_blocks_complete() {
 fn python_deep_parentheses_complete() {
     let (o, c) = ("(".repeat(20_000), ")".repeat(20_000));
     let _ = analyze("deep-parens.py", format!("def f():\n    x = {o}1{c}\n"));
+}
+
+// Long bracket-free chains build trees as deep as nested blocks do. 5,000 terms on a 1 MiB stack
+// aborts a recursive walk of the syntax tree.
+const CHAIN: usize = 5_000;
+
+#[test]
+fn go_long_chains_complete() {
+    let calls = ".f()".repeat(CHAIN);
+    assert_eq!(
+        analyze_on(
+            CHAIN_STACK,
+            "chain.go",
+            format!("package p\nfunc f(a T) {{ _ = a{calls} }}\n")
+        ),
+        1
+    );
+}
+
+#[test]
+fn java_long_chains_complete() {
+    let sum = "1+".repeat(CHAIN);
+    assert_eq!(
+        analyze_on(
+            CHAIN_STACK,
+            "chain.java",
+            format!("class A {{ int f() {{ return {sum}1; }} }}\n")
+        ),
+        1
+    );
+}
+
+#[test]
+fn csharp_long_chains_complete() {
+    let calls = ".f()".repeat(CHAIN);
+    assert_eq!(
+        analyze_on(
+            CHAIN_STACK,
+            "chain.cs",
+            format!("class A {{ void F(T a) {{ a{calls}; }} }}\n")
+        ),
+        1
+    );
+}
+
+#[test]
+fn c_long_else_if_chain_completes() {
+    let chain = " else if (c) {}".repeat(CHAIN);
+    assert_eq!(
+        analyze_on(
+            CHAIN_STACK,
+            "chain.c",
+            format!("void f(int c) {{ if (c) {{}}{chain} }}\n")
+        ),
+        1
+    );
+}
+
+#[test]
+fn cpp_long_chains_complete() {
+    let calls = ".f()".repeat(CHAIN);
+    assert_eq!(
+        analyze_on(
+            CHAIN_STACK,
+            "chain.cpp",
+            format!("void g(T a) {{ a{calls}; }}\n")
+        ),
+        1
+    );
+}
+
+#[test]
+fn python_long_chains_complete() {
+    let calls = ".f()".repeat(CHAIN);
+    assert_eq!(
+        analyze_on(
+            CHAIN_STACK,
+            "chain.py",
+            format!("def f(a):\n    a{calls}\n")
+        ),
+        1
+    );
+}
+
+#[test]
+fn rust_and_typescript_long_chains_are_skipped() {
+    let minus = "- ".repeat(40_000);
+    assert_eq!(
+        analyze("chain.rs", format!("fn f() -> i64 {{ {minus}1 }}\n")),
+        0
+    );
+    let calls = ".f()".repeat(40_000);
+    assert_eq!(
+        analyze("chain.ts", format!("function f(a: any) {{ a{calls}; }}\n")),
+        0
+    );
+    let chain = " else if (c) {}".repeat(40_000);
+    assert_eq!(
+        analyze(
+            "elseif.js",
+            format!("function f(c) {{ if (c) {{}}{chain} }}\n")
+        ),
+        0
+    );
 }

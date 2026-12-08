@@ -104,6 +104,16 @@ pub fn analyze_file_with_config(
         }
     }
 
+    if let Some(limit) = chain_limit(language) {
+        if longest_chain(&src, language == Language::Rust) > limit {
+            skip(format_args!(
+                "a statement chains more than {limit} operators or `else if`s, which can overflow the stack in the {} parser",
+                language.name()
+            ));
+            return Ok(vec![]);
+        }
+    }
+
     if language == Language::Python && max_indent_column(&src) > PYTHON_MAX_INDENT_COLUMN {
         skip(format_args!(
             "indentation is wider than {PYTHON_MAX_INDENT_COLUMN} columns, beyond what the Python parser can track"
@@ -271,6 +281,88 @@ fn max_indent_column(src: &str) -> usize {
         })
         .max()
         .unwrap_or(0)
+}
+
+/// Chain length beyond which the recursive Rust and ECMAScript parsers can overflow their stack.
+///
+/// `a + b + c`, `x.f().g()`, `- - x` and `else if` chains nest the syntax tree one level per link
+/// without nesting any bracket. On 32 MiB stacks Rust overflowed between 2,000 and 8,000 unary
+/// operators and TypeScript between 8,000 and 32,000 links. Like [`nesting_limit`], a mitigation.
+fn chain_limit(language: Language) -> Option<usize> {
+    match language {
+        Language::Rust => Some(1_500),
+        Language::TypeScript
+        | Language::TypeScriptReact
+        | Language::JavaScript
+        | Language::JavaScriptReact
+        | Language::Vue
+        | Language::Astro => Some(5_000),
+        _ => None,
+    }
+}
+
+/// The larger of: the most operator characters in one statement, and the number of `else if`s.
+///
+/// An approximate scan, not a lexer. Comments and string contents are ignored. A statement ends at
+/// `;`, `,`, `{`, `}`, or at a line break with no operator on either side of it.
+fn longest_chain(src: &str, rust: bool) -> usize {
+    let is_operator = |b: u8| b"+-*/%&|^!~.?:<>=".contains(&b);
+    let bytes = src.as_bytes();
+    let (mut run, mut longest, mut else_ifs) = (0usize, 0usize, 0usize);
+    let mut last = b';';
+    let mut i = 0;
+    while i < bytes.len() {
+        let b = bytes[i];
+        let next = bytes.get(i + 1).copied();
+        match b {
+            b'/' if next == Some(b'/') => {
+                while i < bytes.len() && bytes[i] != b'\n' {
+                    i += 1;
+                }
+                continue;
+            }
+            b'/' if next == Some(b'*') => {
+                i += 2;
+                while i < bytes.len() && !bytes[i..].starts_with(b"*/") {
+                    i += 1;
+                }
+                i += 2;
+                continue;
+            }
+            // In Rust a `'` is usually a lifetime; only `'x'` and `'\..'` open a literal.
+            b'\'' if rust && next != Some(b'\\') && bytes.get(i + 2) != Some(&b'\'') => {}
+            b'"' | b'\'' | b'`' => {
+                i += 1;
+                // Ordinary quotes stop at a line break, so a stray one cannot swallow the file.
+                while i < bytes.len() && bytes[i] != b && (rust || b == b'`' || bytes[i] != b'\n') {
+                    i += if bytes[i] == b'\\' { 2 } else { 1 };
+                }
+                last = b'"';
+            }
+            b';' | b',' | b'{' | b'}' => {
+                run = 0;
+                last = b;
+            }
+            b'\n' => {
+                let following = bytes[i + 1..].iter().find(|c| !c.is_ascii_whitespace());
+                if !is_operator(last) && !following.is_some_and(|&c| is_operator(c)) {
+                    run = 0;
+                }
+            }
+            _ if b.is_ascii_whitespace() => {}
+            _ => {
+                if is_operator(b) {
+                    run += 1;
+                    longest = longest.max(run);
+                } else if bytes[i..].starts_with(b"else if") {
+                    else_ifs += 1;
+                }
+                last = b;
+            }
+        }
+        i += 1;
+    }
+    longest.max(else_ifs)
 }
 
 /// Maximum nesting of `()`, `[]` and `{}` in `src`, stopping as soon as it exceeds `stop_after`.
@@ -631,6 +723,22 @@ mod generated_file_tests {
         assert_eq!(max_indent_column(&format!("{}\nx\n", " ".repeat(500))), 0);
         assert!(max_indent_column(&format!("{}x\n", " ".repeat(300))) > PYTHON_MAX_INDENT_COLUMN);
         assert!(max_indent_column(&format!("{}x\n", " ".repeat(240))) <= PYTHON_MAX_INDENT_COLUMN);
+    }
+
+    #[test]
+    fn longest_chain_counts_links_but_not_comments_strings_or_separate_statements() {
+        assert_eq!(longest_chain("let x = 1 + 2 + 3;", true), 3);
+        assert_eq!(longest_chain("a\n  .f()\n  .g()\n", false), 2);
+        assert_eq!(longest_chain("a.b = 1\nc.d = 2\n", false), 2);
+        assert_eq!(
+            longest_chain("// ----------\n/* ++++ */ s = \"....\";", false),
+            1
+        );
+        assert_eq!(
+            longest_chain("fn f<'a>(x: &'a str) { let c = '+'; }", true),
+            4
+        );
+        assert_eq!(longest_chain("if a {} else if b {} else if c {}", true), 2);
     }
 
     #[test]
