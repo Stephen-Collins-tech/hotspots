@@ -9,6 +9,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Bug Fixes
 - Update serde_json to patch two security advisories (#405)
+- Skip extremely nested Java, C#, C, C++ and Python files (#403)
 
 ## [5.3.2] - 2026-12-07
 
