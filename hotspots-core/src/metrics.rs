@@ -382,20 +382,7 @@ fn ts_find_function_by_start<'a>(
     start_byte: usize,
     func_kinds: &[&str],
 ) -> Option<tree_sitter::Node<'a>> {
-    if func_kinds.contains(&root.kind()) && root.start_byte() == start_byte {
-        return Some(root);
-    }
-    let mut cursor = root.walk();
-    for child in root.children(&mut cursor) {
-        // A match starts at `start_byte`, so skip subtrees whose range cannot contain it.
-        if child.start_byte() > start_byte || child.end_byte() <= start_byte {
-            continue;
-        }
-        if let Some(found) = ts_find_function_by_start(child, start_byte, func_kinds) {
-            return Some(found);
-        }
-    }
-    None
+    crate::language::tree_sitter_utils::find_function_by_start(root, start_byte, func_kinds)
 }
 
 /// Calculate maximum nesting depth for the given control-structure node kinds.
@@ -404,11 +391,13 @@ fn ts_find_function_by_start<'a>(
 /// grammar, the chained `if_statement` either sits inside an `else_clause` (C, C++, PHP) or is
 /// itself the `alternative` field of the parent `if_statement` (Go, Java, C#).
 fn ts_nesting_depth(body_node: &tree_sitter::Node, nesting_kinds: &[&str]) -> usize {
-    fn continues_if_chain(node: &tree_sitter::Node) -> bool {
+    // The parent is passed down rather than looked up: `Node::parent` searches from the root, which
+    // is quadratic on a long `else if` chain.
+    fn continues_if_chain(node: &tree_sitter::Node, parent: Option<tree_sitter::Node>) -> bool {
         if node.kind() != "if_statement" {
             return false;
         }
-        let Some(parent) = node.parent() else {
+        let Some(parent) = parent else {
             return false;
         };
         match parent.kind() {
@@ -418,24 +407,33 @@ fn ts_nesting_depth(body_node: &tree_sitter::Node, nesting_kinds: &[&str]) -> us
         }
     }
 
-    fn recurse(node: tree_sitter::Node, kinds: &[&str], current: usize, max: &mut usize) {
-        let next = if kinds.contains(&node.kind()) && !continues_if_chain(&node) {
-            let d = current + 1;
-            if d > *max {
-                *max = d;
-            }
-            d
+    let mut max_depth = 0;
+    let mut stack = vec![(*body_node, None, 0)];
+    while let Some((node, parent, current)) = stack.pop() {
+        let next = if nesting_kinds.contains(&node.kind()) && !continues_if_chain(&node, parent) {
+            current + 1
         } else {
             current
         };
+        max_depth = max_depth.max(next);
         let mut cursor = node.walk();
-        for child in node.children(&mut cursor) {
-            recurse(child, kinds, next, max);
-        }
+        stack.extend(
+            node.children(&mut cursor)
+                .map(|child| (child, Some(node), next)),
+        );
     }
-    let mut max_depth = 0;
-    recurse(*body_node, nesting_kinds, 0, &mut max_depth);
     max_depth
+}
+
+/// Visit `root` and every descendant using a heap stack, so a very deep tree cannot overflow the
+/// thread stack. Visit order is unspecified; callers only count or collect into sets.
+fn ts_for_each<'a>(root: tree_sitter::Node<'a>, mut visit: impl FnMut(tree_sitter::Node<'a>)) {
+    let mut stack = vec![root];
+    while let Some(node) = stack.pop() {
+        visit(node);
+        let mut cursor = node.walk();
+        stack.extend(node.children(&mut cursor));
+    }
 }
 
 /// Count exits whose node kind appears in `exit_kinds`.
@@ -444,13 +442,9 @@ fn ts_non_structured_exits(body_node: &tree_sitter::Node, exit_kinds: &[&str]) -
         if kinds.contains(&node.kind()) {
             *count += 1;
         }
-        let mut cursor = node.walk();
-        for child in node.children(&mut cursor) {
-            recurse(child, kinds, count);
-        }
     }
     let mut count = 0;
-    recurse(*body_node, exit_kinds, &mut count);
+    ts_for_each(*body_node, |node| recurse(node, exit_kinds, &mut count));
     count
 }
 
@@ -565,14 +559,10 @@ fn go_extract_callees(body_node: &tree_sitter::Node, source: &str) -> Vec<String
             }
             _ => {}
         }
-        let mut cursor = node.walk();
-        for child in node.children(&mut cursor) {
-            collect(child, source, calls);
-        }
     }
 
     let mut calls = HashSet::new();
-    collect(*body_node, source, &mut calls);
+    ts_for_each(*body_node, |node| collect(node, source, &mut calls));
     let mut result: Vec<String> = calls.into_iter().collect();
     result.sort();
     result
@@ -606,16 +596,10 @@ fn go_non_structured_exits(body_node: &tree_sitter::Node, source: &str) -> usize
             }
             _ => {}
         }
-
-        // Recurse into children
-        let mut cursor = node.walk();
-        for child in node.children(&mut cursor) {
-            count_exits(child, source, count);
-        }
     }
 
     let mut count = 0;
-    count_exits(*body_node, source, &mut count);
+    ts_for_each(*body_node, |node| count_exits(node, source, &mut count));
 
     // Subtract 1 if the last statement is a return (final tail return)
     // This is an approximation - would need more sophisticated AST analysis
@@ -652,16 +636,10 @@ fn go_count_cc_extras(body_node: &tree_sitter::Node, _source: &str) -> usize {
             }
             _ => {}
         }
-
-        // Recurse into children
-        let mut cursor = node.walk();
-        for child in node.children(&mut cursor) {
-            count_extras(child, count);
-        }
     }
 
     let mut count = 0;
-    count_extras(*body_node, &mut count);
+    ts_for_each(*body_node, |node| count_extras(node, &mut count));
     count
 }
 
@@ -737,14 +715,10 @@ fn java_extract_callees(body_node: &tree_sitter::Node, source: &str) -> Vec<Stri
             let method_text = &source[node.start_byte()..node.end_byte()];
             calls.insert(method_text.to_string());
         }
-        let mut cursor = node.walk();
-        for child in node.children(&mut cursor) {
-            collect(child, source, calls);
-        }
     }
 
     let mut calls = std::collections::HashSet::new();
-    collect(*body_node, source, &mut calls);
+    ts_for_each(*body_node, |node| collect(node, source, &mut calls));
     let mut result: Vec<String> = calls.into_iter().collect();
     result.sort();
     result
@@ -772,16 +746,10 @@ fn java_count_cc_extras(body_node: &tree_sitter::Node, _source: &str) -> usize {
             }
             _ => {}
         }
-
-        // Recursively check children
-        let mut cursor = node.walk();
-        for child in node.children(&mut cursor) {
-            count_extras(child, count);
-        }
     }
 
     let mut count = 0;
-    count_extras(*body_node, &mut count);
+    ts_for_each(*body_node, |node| count_extras(node, &mut count));
     count
 }
 
@@ -887,14 +855,10 @@ fn python_extract_callees(body_node: &tree_sitter::Node, source: &str) -> Vec<St
                 calls.insert(func_text.to_string());
             };
         }
-        let mut cursor = node.walk();
-        for child in node.children(&mut cursor) {
-            collect(child, source, calls);
-        }
     }
 
     let mut calls = std::collections::HashSet::new();
-    collect(*body_node, source, &mut calls);
+    ts_for_each(*body_node, |node| collect(node, source, &mut calls));
     let mut result: Vec<String> = calls.into_iter().collect();
     result.sort();
     result
@@ -929,16 +893,10 @@ fn python_count_cc_extras(body_node: &tree_sitter::Node, _source: &str) -> usize
             }
             _ => {}
         }
-
-        // Recursively check children
-        let mut cursor = node.walk();
-        for child in node.children(&mut cursor) {
-            count_extras(child, count);
-        }
     }
 
     let mut count = 0;
-    count_extras(*body_node, &mut count);
+    ts_for_each(*body_node, |node| count_extras(node, &mut count));
     count
 }
 
@@ -1221,15 +1179,10 @@ fn c_extract_callees(body_node: &tree_sitter::Node, source: &str) -> Vec<String>
                 }
             }
         }
-        let mut cursor = node.walk();
-        let children: Vec<_> = node.children(&mut cursor).collect();
-        for child in children {
-            collect(child, source, calls);
-        }
     }
 
     let mut calls = std::collections::HashSet::new();
-    collect(*body_node, source, &mut calls);
+    ts_for_each(*body_node, |node| collect(node, source, &mut calls));
     let mut result: Vec<String> = calls.into_iter().collect();
     result.sort();
     result
@@ -1253,13 +1206,9 @@ fn c_count_cc_extras(body_node: &tree_sitter::Node) -> usize {
             }
             _ => {}
         }
-        let mut cursor = node.walk();
-        for child in node.children(&mut cursor) {
-            count_extras(child, count);
-        }
     }
     let mut count = 0;
-    count_extras(*body_node, &mut count);
+    ts_for_each(*body_node, |node| count_extras(node, &mut count));
     count
 }
 
@@ -1329,14 +1278,10 @@ fn csharp_extract_callees(body_node: &tree_sitter::Node, source: &str) -> Vec<St
             let call_text = &source[node.start_byte()..node.end_byte()];
             calls.insert(call_text.to_string());
         }
-        let mut cursor = node.walk();
-        for child in node.children(&mut cursor) {
-            collect(child, source, calls);
-        }
     }
 
     let mut calls = std::collections::HashSet::new();
-    collect(*body_node, source, &mut calls);
+    ts_for_each(*body_node, |node| collect(node, source, &mut calls));
     let mut result: Vec<String> = calls.into_iter().collect();
     result.sort();
     result
@@ -1360,14 +1305,10 @@ fn csharp_count_cc_extras(body_node: &tree_sitter::Node, _source: &str) -> usize
             }
             _ => {}
         }
-        let mut cursor = node.walk();
-        for child in node.children(&mut cursor) {
-            count_extras(child, count);
-        }
     }
 
     let mut count = 0;
-    count_extras(*body_node, &mut count);
+    ts_for_each(*body_node, |node| count_extras(node, &mut count));
     count
 }
 

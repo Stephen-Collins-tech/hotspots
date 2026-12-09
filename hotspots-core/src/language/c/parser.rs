@@ -163,14 +163,15 @@ fn extract_function(
 fn extract_function_name(node: Node, source: &str) -> Option<String> {
     // Walk into declarator → function_declarator → identifier
     fn find_identifier<'a>(n: Node<'a>, source: &str) -> Option<String> {
-        if n.kind() == "identifier" {
-            return Some(source[n.start_byte()..n.end_byte()].to_string());
-        }
-        let mut cursor = n.walk();
-        for child in n.children(&mut cursor) {
-            if let Some(name) = find_identifier(child, source) {
-                return Some(name);
+        let mut stack = vec![n];
+        while let Some(n) = stack.pop() {
+            if n.kind() == "identifier" {
+                return Some(source[n.start_byte()..n.end_byte()].to_string());
             }
+            let mut cursor = n.walk();
+            let mut children: Vec<_> = n.children(&mut cursor).collect();
+            children.reverse();
+            stack.extend(children);
         }
         None
     }
