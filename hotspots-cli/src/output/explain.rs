@@ -1,6 +1,36 @@
+use hotspots_core::aggregates::FileRiskView;
+use hotspots_core::snapshot::FunctionSnapshot;
+use std::collections::HashMap;
+
+/// Order files by the highest `activity_risk` among their functions (ties by path).
+///
+/// Returns `None` when no function carries change history (`HOTSPOTS_SKIP_TOUCH_METRICS`, or no git
+/// history); the caller then keeps the incoming `file_risk_score` order.
+fn order_by_activity<'a>(
+    file_risk: &'a [FileRiskView],
+    functions: &[FunctionSnapshot],
+) -> Option<Vec<(&'a FileRiskView, f64)>> {
+    if functions.iter().all(|f| f.touch_count.is_none()) {
+        return None;
+    }
+    let mut highest: HashMap<&str, f64> = HashMap::new();
+    for func in functions {
+        let score = func.activity_risk.unwrap_or(func.lrs);
+        let entry = highest.entry(func.file.as_str()).or_insert(score);
+        *entry = entry.max(score);
+    }
+    let mut ordered: Vec<(&FileRiskView, f64)> = file_risk
+        .iter()
+        .map(|v| (v, highest.get(v.file.as_str()).copied().unwrap_or(0.0)))
+        .collect();
+    ordered.sort_by(|a, b| b.1.total_cmp(&a.1).then_with(|| a.0.file.cmp(&b.0.file)));
+    Some(ordered)
+}
+
 /// Print ranked file risk table.
 pub(crate) fn print_file_risk_output(
-    file_risk: &[hotspots_core::aggregates::FileRiskView],
+    file_risk: &[FileRiskView],
+    functions: &[FunctionSnapshot],
     top: Option<usize>,
 ) -> anyhow::Result<()> {
     if file_risk.is_empty() {
@@ -10,22 +40,36 @@ pub(crate) fn print_file_risk_output(
 
     let total = file_risk.len();
     let display_count = top.map(|n| n.min(total)).unwrap_or(total);
+    let (rows, ordered_by): (Vec<(&FileRiskView, Option<f64>)>, &str) =
+        match order_by_activity(file_risk, functions) {
+            Some(ordered) => (
+                ordered.into_iter().map(|(v, a)| (v, Some(a))).collect(),
+                "Activity Risk",
+            ),
+            None => (
+                file_risk.iter().map(|v| (v, None)).collect(),
+                "Risk Score (no change history)",
+            ),
+        };
     let title = if display_count < total {
-        format!("Top {} Files by Risk Score", display_count)
+        format!("Top {} Files by {}", display_count, ordered_by)
     } else {
-        "All Files by Risk Score".to_string()
+        format!("All Files by {}", ordered_by)
     };
 
     println!("{}", title);
     println!("{}", "=".repeat(80));
     println!();
 
-    for (i, view) in file_risk.iter().take(display_count).enumerate() {
+    for (i, (view, activity)) in rows.iter().take(display_count).enumerate() {
         println!("#{} {}", i + 1, view.file);
         println!(
             "   Functions: {} | LOC: {} | Max CC: {} | Avg CC: {:.1}",
             view.function_count, view.loc, view.max_cc, view.avg_cc
         );
+        if let Some(activity) = activity {
+            println!("   Activity Risk: {:.2}", activity);
+        }
         println!("   Risk Score: {:.2}", view.file_risk_score);
         if view.critical_count > 0 {
             println!("   Critical functions: {}", view.critical_count);
@@ -155,5 +199,71 @@ fn print_saturation_note(critical: &[&hotspots_core::snapshot::FunctionSnapshot]
     if let Some(note) = hotspots_core::report::score_saturation_note(&scores) {
         println!("{note}");
         println!();
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn view(file: &str) -> FileRiskView {
+        FileRiskView {
+            file: file.to_string(),
+            function_count: 1,
+            loc: 10,
+            max_cc: 1,
+            avg_cc: 1.0,
+            critical_count: 0,
+            file_risk_score: 1.0,
+        }
+    }
+
+    fn func(file: &str, activity: Option<f64>, touches: Option<usize>) -> FunctionSnapshot {
+        let mut f: FunctionSnapshot = serde_json::from_value(serde_json::json!({
+            "function_id": format!("{file}::f"),
+            "file": file,
+            "line": 1,
+            "language": "Rust",
+            "metrics": {"cc": 1, "nd": 0, "fo": 0, "ns": 0, "loc": 10, "missing_docstring": false},
+            "lrs": 2.0,
+            "band": "low"
+        }))
+        .expect("minimal function snapshot");
+        f.activity_risk = activity;
+        f.touch_count = touches;
+        f
+    }
+
+    fn names(ordered: &[(&FileRiskView, f64)]) -> Vec<String> {
+        ordered.iter().map(|(v, _)| v.file.clone()).collect()
+    }
+
+    #[test]
+    fn orders_by_highest_function_then_path() {
+        let views = [view("c"), view("b"), view("a")];
+        let funcs = [
+            func("a", Some(1.0), Some(1)),
+            func("a", Some(5.0), Some(1)),
+            func("b", Some(3.0), Some(0)),
+            func("c", Some(3.0), Some(2)),
+        ];
+        let ordered = order_by_activity(&views, &funcs).expect("history present");
+        assert_eq!(names(&ordered), ["a", "b", "c"]);
+        assert_eq!(ordered[0].1, 5.0);
+    }
+
+    #[test]
+    fn missing_activity_risk_falls_back_to_lrs() {
+        let views = [view("a"), view("b")];
+        let funcs = [func("a", Some(1.0), Some(1)), func("b", None, Some(1))];
+        let ordered = order_by_activity(&views, &funcs).expect("history present");
+        assert_eq!(names(&ordered), ["b", "a"]);
+    }
+
+    #[test]
+    fn no_history_keeps_incoming_order() {
+        let views = [view("b"), view("a")];
+        let funcs = [func("a", Some(9.0), None), func("b", Some(1.0), None)];
+        assert!(order_by_activity(&views, &funcs).is_none());
     }
 }
