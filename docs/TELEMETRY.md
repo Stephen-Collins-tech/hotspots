@@ -71,7 +71,7 @@ Environment overrides that always win over `HOTSPOTS_TELEMETRY=on`:
 So setting `HOTSPOTS_TELEMETRY=on` globally (e.g. in `~/.bashrc`) never causes a CI runner to
 ping, even if that CI environment happens to inherit the same shell profile.
 
-State lives in `~/.hotspots/telemetry.json` (your random install id, and when a ping last succeeded or failed); deleting it resets the install id. The request is cut off after about 3 seconds (half a second if the network is unreachable), failures are silent and never change output or exit codes.
+State lives in `telemetry.json` in hotspots' per-user state directory (Linux: `$XDG_STATE_HOME/hotspots`, default `~/.local/state/hotspots`; macOS: `~/Library/Application Support/hotspots`; Windows: `%LOCALAPPDATA%\hotspots`; override with `HOTSPOTS_HOME`). It holds your random install id, and when a ping last succeeded or failed. Existing `~/.hotspots/` files are copied over on first run and left in place. Deleting `telemetry.json` resets the install id. The request is cut off after about 3 seconds (half a second if the network is unreachable), failures are silent and never change output or exit codes.
 
 ## Why
 
