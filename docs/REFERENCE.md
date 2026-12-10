@@ -26,7 +26,7 @@ used to be `--mode snapshot` (the only mode that survived #375's removal of `--m
 | `--html-output PATH` | — | Also write the HTML report from the same analysis (with a non-html `--format`). Saves running a second full analysis when you want JSON and HTML for one commit; on large repos that second pass is roughly as costly as the first |
 | `--source-url URL` | — | URL of the written analysis post to link from the HTML report (HTML format only) |
 | `--explain` | off | Per-function risk breakdown + phrase-table explanations for CRITICAL/HIGH when a trained ranker is active (text format only) |
-| `--level` | — | `file` aggregate view (ranked file risk table) (text format only) |
+| `--level` | — | `file` aggregate view: files ordered by their highest function `activity_risk`, or by `file_risk_score` when there is no change history (text format only) |
 | `--force` | off | Overwrite existing snapshot |
 | `--no-persist` | off | Skip writing snapshot to disk (persisted by default) |
 | `--all-functions` | off | Output flat array instead of triage buckets (JSON format only) |

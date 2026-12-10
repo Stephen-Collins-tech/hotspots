@@ -41,11 +41,18 @@ Snapshots are stored as `.hotspots/snapshots/<commit-sha>.json.zst` and are immu
 ### Higher-level views
 
 ```bash
-# File-level risk table (ranked by composite file_risk_score)
+# File-level table, riskiest files first
 hotspots analyze . --format text --level file
 ```
 
-File risk score = `max_cc×0.4 + avg_cc×0.3 + log2(fn_count+1)×0.2`.
+Files are ordered by the highest `activity_risk` of any function in them, so the view agrees with
+the function list and answers "which files should I open first?" Complexity alone misses what is
+changing; `activity_risk` includes change history. If a trained ranker is active
+(`.hotspots/ranker.json`), its scores are used, as in the function list.
+
+Each file also shows its risk score, `max_cc×0.4 + avg_cc×0.3 + log2(fn_count+1)×0.2`, which
+describes structure only. With `HOTSPOTS_SKIP_TOUCH_METRICS=1`, or without git history, there is no
+activity to rank by: files are ordered by that risk score and the title says so.
 
 ## Cold-Start Ranking
 
