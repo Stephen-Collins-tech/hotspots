@@ -42,3 +42,60 @@ pub fn repo_prefixes(repo_root: &Path) -> (String, String) {
         .unwrap_or_default();
     (prefix_can, prefix_raw)
 }
+
+/// Strip `repo_root` from `file`, returning the remainder with `/` separators,
+/// or `None` if `file` does not start with `repo_root`.
+pub(crate) fn strip_repo_root(file: &str, repo_root: &Path) -> Option<String> {
+    Path::new(file)
+        .strip_prefix(repo_root)
+        .ok()
+        .map(|rel| rel.to_string_lossy().replace('\\', "/"))
+}
+
+/// Normalize a file path relative to `repo_root`.
+///
+/// Paths under `repo_root` are stripped; relative paths are returned unchanged;
+/// absolute paths outside `repo_root` return `None` so callers can filter them out.
+pub(crate) fn normalize_path_relative_to_repo(file: &str, repo_root: &Path) -> Option<String> {
+    strip_repo_root(file, repo_root).or_else(|| {
+        if Path::new(file).is_absolute() {
+            None
+        } else {
+            Some(file.to_string())
+        }
+    })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn strip_repo_root_strips_prefix() {
+        let root = Path::new("/repo");
+        assert_eq!(
+            strip_repo_root("/repo/src/a.rs", root).as_deref(),
+            Some("src/a.rs")
+        );
+        assert_eq!(strip_repo_root("/other/a.rs", root), None);
+        assert_eq!(strip_repo_root("src/a.rs", root), None);
+    }
+
+    #[test]
+    fn normalize_keeps_relative_and_drops_outside_absolute() {
+        let root = Path::new("/repo");
+        assert_eq!(
+            normalize_path_relative_to_repo("/repo/src/a.rs", root).as_deref(),
+            Some("src/a.rs")
+        );
+        assert_eq!(
+            normalize_path_relative_to_repo("src/a.rs", root).as_deref(),
+            Some("src/a.rs")
+        );
+        assert_eq!(
+            normalize_path_relative_to_repo("./src/a.rs", root).as_deref(),
+            Some("./src/a.rs")
+        );
+        assert_eq!(normalize_path_relative_to_repo("/other/a.rs", root), None);
+    }
+}
