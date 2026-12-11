@@ -464,7 +464,7 @@ fn handle_axes(
     .context("failed to build snapshot for --axes ranking")?;
     snapshot.populate_history_signals(&repo_root);
 
-    use hotspots_core::trainer::{make_rel, repo_prefixes};
+    use hotspots_core::repo_paths::{make_rel, repo_prefixes};
     let (prefix_can, prefix_raw) = repo_prefixes(&repo_root);
     let partner_scores: std::collections::HashMap<String, f64> = snapshot
         .functions
@@ -689,7 +689,7 @@ fn apply_directed_coupling(
     snapshot: &mut Snapshot,
     dc_fetch: &hotspots_core::coupling::DirectedCouplingFetch,
 ) {
-    use hotspots_core::trainer::{make_rel, repo_prefixes};
+    use hotspots_core::repo_paths::{make_rel, repo_prefixes};
     let (prefix_can, prefix_raw) = repo_prefixes(repo_root);
     let partner_scores: std::collections::HashMap<String, f64> = snapshot
         .functions
