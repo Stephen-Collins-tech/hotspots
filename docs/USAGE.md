@@ -137,7 +137,7 @@ table; JSON exposes the full ranking as `file_risk_score`/`file_risk_diff_percen
 `file_risk_top_decile` on each entry in `delta.aggregates.files`. A file with no
 `file_risk_score` (deleted, or an unscoreable type) is left out of the ranking rather than
 shown with a misleading low score, and a diff with only one scoreable file gets no flag at
-all. See [Reference](REFERENCE.md) for the full field list.
+all. The flag largely tracks file size, so a long file will often be flagged for its length alone (F314). See [Reference](REFERENCE.md) for the full field list.
 
 ## `hotspots analyze` — ownership risk
 

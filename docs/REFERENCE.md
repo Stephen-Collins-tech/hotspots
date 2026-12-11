@@ -192,7 +192,7 @@ otherwise, the same convention `analyze` already uses for its own progress outpu
 
 Requires: ≥ 50 functions in snapshot, ≥ 5 positive and ≥ 10 negative labels. Fix keywords: `fix:`, `bug`, `patch`, `hotfix`, `regression`, `defect`.
 
-The trained model (`model_version 6`) uses 9 features: `lrs`, `cc`, `nd`, `loc`, `fo`, `fan_in`, `total_churn`, `authors_90d`, `directed_coupling`. (`convention_bug_fix_count` was removed in `model_version 6` — in our testing it ratchets the trained ranker monotonically, never improving once a function is flagged.) Models trained with an older version are rejected on load with a retrain message.
+The trained model (`model_version 6`) uses 9 features: `lrs`, `cc`, `nd`, `loc`, `fo`, `fan_in`, `total_churn`, `authors_90d`, `directed_coupling`. (`convention_bug_fix_count` was removed in `model_version 6` — in our testing it ratchets the trained ranker monotonically, never improving once a function is flagged.) Models trained with an older version are rejected on load with a retrain message. In later testing (F311, F313) trained models, per-repo or shared, ranked no better than file size while costing more lines read, so treat `train` as experimental.
 
 `hotspots analyze` prints which model class the loaded ranker uses:
 
@@ -953,7 +953,7 @@ relative rank in a population of one). In our evaluation this diff-local top dec
 real, cutoff-robust signal — replicated on repos outside the original sample — even though
 `file_risk_score`'s raw value does not calibrate as an absolute probability (see
 [the evidence](https://github.com/Stephen-Collins-tech/hotspots-public-research/blob/main/docs/findings/README.md)
-in the public findings index — look for the top-decile flag row).
+in the public findings index — look for the top-decile flag row). Because `file_risk_score` grows with how much code a file holds, the flag largely tracks file size: a later re-test (F314) found it no better than ranking the diff's files by length.
 `--format text` marks these files with `[top 10%]` inline.
 
 **`delta.aggregates.pr_summary`** — collapses every changed function into a single PR-wide
