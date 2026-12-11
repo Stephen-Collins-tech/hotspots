@@ -304,7 +304,7 @@ pub fn compute_agent_sections(
         .iter()
         .take(FILE_RISK_TOP_N)
         .map(|fr| {
-            let rel_file = normalize_path_relative_to_repo(&fr.file, repo_root)
+            let rel_file = crate::repo_paths::normalize_path_relative_to_repo(&fr.file, repo_root)
                 .unwrap_or_else(|| fr.file.clone());
             FileRiskView {
                 file: rel_file,
@@ -341,29 +341,6 @@ fn extract_directory(file_path: &str) -> String {
         file_path[..last_slash].to_string()
     } else {
         ".".to_string()
-    }
-}
-
-/// Normalize file path relative to repo root
-/// Returns None if path is outside repo root
-pub(crate) fn normalize_path_relative_to_repo(
-    file_path: &str,
-    repo_root: &std::path::Path,
-) -> Option<String> {
-    let file_path_buf = std::path::PathBuf::from(file_path);
-
-    // Try to make path relative to repo root
-    if let Ok(relative) = file_path_buf.strip_prefix(repo_root) {
-        // Convert to string with forward slashes
-        Some(relative.to_string_lossy().replace('\\', "/"))
-    } else {
-        // If path doesn't start with repo_root, check if it's already relative
-        if !file_path_buf.is_absolute() {
-            Some(file_path.to_string())
-        } else {
-            // Absolute path outside repo - return None to filter it out
-            None
-        }
     }
 }
 
@@ -420,10 +397,11 @@ pub fn compute_directory_aggregates(
 
     for file_agg in file_aggregates {
         // Normalize path relative to repo root
-        let normalized_file = match normalize_path_relative_to_repo(&file_agg.file, repo_root) {
-            Some(path) => path,
-            None => continue, // Skip files outside repo root
-        };
+        let normalized_file =
+            match crate::repo_paths::normalize_path_relative_to_repo(&file_agg.file, repo_root) {
+                Some(path) => path,
+                None => continue, // Skip files outside repo root
+            };
 
         // Recursive rollup: aggregate to all parent directories
         let mut current_path = normalized_file.clone();
@@ -541,8 +519,10 @@ pub fn annotate_static_deps(
     let mut edge_set: std::collections::HashSet<(String, String)> =
         std::collections::HashSet::new();
     for (a, b) in edges {
-        let a_rel = normalize_path_relative_to_repo(a, repo_root).unwrap_or_else(|| a.clone());
-        let b_rel = normalize_path_relative_to_repo(b, repo_root).unwrap_or_else(|| b.clone());
+        let a_rel = crate::repo_paths::normalize_path_relative_to_repo(a, repo_root)
+            .unwrap_or_else(|| a.clone());
+        let b_rel = crate::repo_paths::normalize_path_relative_to_repo(b, repo_root)
+            .unwrap_or_else(|| b.clone());
         edge_set.insert((a_rel.clone(), b_rel.clone()));
         edge_set.insert((b_rel, a_rel));
     }
