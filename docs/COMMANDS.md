@@ -197,7 +197,7 @@ changed alongside it. A file `hotspots` can't score (deleted, or an unscoreable 
 excluded from the ranking rather than shown with a misleading low score, and a diff with only
 one scoreable file gets no flag — there's no relative ranking in a population of one. In our
 evaluation this diff-local top decile was a real, cutoff-robust risk signal, even though the
-raw `file_risk_score` value does not calibrate as an absolute probability.
+raw `file_risk_score` value does not calibrate as an absolute probability. Because `file_risk_score` grows with how much code a file holds, the flag largely tracks file size: a later re-test found it no better than ranking the diff's files by length.
 
 **How it relates to the others.** `diff --auto-analyze` with no explicit base is the same
 comparison against the parent commit, used by the GitHub Action; passing explicit refs lets
