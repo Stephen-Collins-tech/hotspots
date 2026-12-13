@@ -20,6 +20,28 @@ pub enum HotspotAxis {
     /// Ownership churn, ranked by `newcomer_rate`. Files with no commits in
     /// the 90-day newcomer window (`newcomer_rate == None`) are excluded.
     Ownership,
+    /// Population-free exposure, ranked by `exposure_score` over a file's own
+    /// `touch_count`, `days_since_last_change`, and `metrics.loc`. Entries
+    /// missing any of the three are excluded.
+    Exposure,
+}
+
+/// Saturation constant for touch count in `exposure_score`.
+const EXPOSURE_T0: f64 = 3.0;
+/// Recency half-scale (days) in `exposure_score`.
+const EXPOSURE_D0: f64 = 90.0;
+/// Saturation constant for lines of code in `exposure_score`.
+const EXPOSURE_L0: f64 = 200.0;
+
+/// Exposure score: `t/(t+T0) + 1/(1+d/D0) + l/(l+L0)` with fixed constants,
+/// where `t` is touch count, `d` days since last change, and `l` LOC. Depends
+/// only on the entry's own fields (no per-repo statistics). Returns `None`
+/// when any input is unavailable.
+pub fn exposure_score(f: &FunctionSnapshot) -> Option<f64> {
+    let t = f.touch_count? as f64;
+    let d = f.days_since_last_change? as f64;
+    let l = f.metrics.loc as f64;
+    Some(t / (t + EXPOSURE_T0) + 1.0 / (1.0 + d / EXPOSURE_D0) + l / (l + EXPOSURE_L0))
 }
 
 /// One ranked entry: a file path and the axis-specific score it was ranked by.
@@ -74,6 +96,7 @@ fn axis_score(f: &FunctionSnapshot, axis: HotspotAxis) -> Option<f64> {
         HotspotAxis::Risk => Some(f.activity_risk.unwrap_or(f.lrs)),
         HotspotAxis::Coupling => f.directed_coupling.filter(|&dc| dc != 0.0),
         HotspotAxis::Ownership => f.newcomer_rate,
+        HotspotAxis::Exposure => exposure_score(f),
     }
 }
 
@@ -166,6 +189,64 @@ mod tests {
         let ranked = rank_by_axis(&entries, HotspotAxis::Ownership, 10);
         let files: Vec<&str> = ranked.iter().map(|r| r.file.as_str()).collect();
         assert_eq!(files, vec!["a.rs", "c.rs"]);
+    }
+
+    #[test]
+    fn exposure_score_none_when_inputs_missing_some_otherwise() {
+        let mut f = fixture("a.rs");
+        assert_eq!(exposure_score(&f), None);
+        f.touch_count = Some(3);
+        assert_eq!(exposure_score(&f), None);
+        f.days_since_last_change = Some(90);
+        f.metrics.loc = 200;
+        // 3/6 + 1/2 + 200/400
+        let score = exposure_score(&f).unwrap();
+        assert!((score - 1.5).abs() < 1e-12);
+    }
+
+    #[test]
+    fn exposure_ranking_dedupes_by_max_per_file() {
+        let mut entries = vec![
+            fixture("a.rs"),
+            fixture("a.rs"),
+            fixture("b.rs"),
+            fixture("c.rs"),
+        ];
+        for (e, (t, d)) in entries
+            .iter_mut()
+            .zip([(1, 300), (20, 1), (5, 30), (0, 500)])
+        {
+            e.touch_count = Some(t);
+            e.days_since_last_change = Some(d);
+        }
+        entries[3].touch_count = None; // c.rs excluded
+        let ranked = rank_by_axis(&entries, HotspotAxis::Exposure, 10);
+        let files: Vec<&str> = ranked.iter().map(|r| r.file.as_str()).collect();
+        assert_eq!(files, vec!["a.rs", "b.rs"]);
+        assert_eq!(ranked[0].score, exposure_score(&entries[1]).unwrap());
+    }
+
+    #[test]
+    fn exposure_score_batch_equals_solo() {
+        let mut target = fixture("t.rs");
+        target.touch_count = Some(7);
+        target.days_since_last_change = Some(12);
+        target.metrics.loc = 340;
+        let solo = exposure_score(&target);
+        let mut batch: Vec<FunctionSnapshot> = (0..10u32)
+            .map(|i| {
+                let mut f = fixture(&format!("o{i}.rs"));
+                f.touch_count = Some(i as usize * 13);
+                f.days_since_last_change = Some(i * 41);
+                f.metrics.loc = (i + 1) * 77;
+                f
+            })
+            .collect();
+        batch.push(target.clone());
+        assert_eq!(exposure_score(batch.last().unwrap()), solo);
+        let ranked = rank_by_axis(&batch, HotspotAxis::Exposure, 100);
+        let in_batch = ranked.iter().find(|r| r.file == "t.rs").unwrap();
+        assert_eq!(Some(in_batch.score), solo);
     }
 
     #[test]
