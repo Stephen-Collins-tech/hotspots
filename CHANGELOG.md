@@ -9,6 +9,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Bug Fixes
 - Normalize --files paths before coordinate ownership lookup (#409)
+- Clarify text output hints, ranking label, explain note (#422)
 
 
 ### Documentation
