@@ -594,7 +594,7 @@ fn handle_snapshot_mode(
     if matches!(format, OutputFormat::Text) && !explain && !matches!(level, Some(OutputLevel::File))
     {
         anyhow::bail!(
-            "text format without --explain is not supported (use --format json or add --explain)"
+            "text format without --explain is not supported (add --explain, or use --format json or --level file)"
         );
     }
 
@@ -823,7 +823,7 @@ fn emit_text_output(
         explain::print_explain_output(snapshot, total_function_count, color)?;
     } else {
         anyhow::bail!(
-            "text format without --explain is not supported (use --format json or add --explain)"
+            "text format without --explain is not supported (add --explain, or use --format json or --level file)"
         );
     }
     Ok(())

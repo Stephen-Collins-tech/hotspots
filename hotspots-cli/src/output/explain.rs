@@ -55,6 +55,13 @@ pub(crate) fn print_explain_output(
     }
 
     let show_all = funcs.len() >= total_count;
+    let score_label = if funcs.iter().any(|f| f.activity_risk.is_some()) {
+        "activity risk"
+    } else {
+        "LRS"
+    };
+    println!("Ranked by {score_label}");
+    println!();
 
     let critical: Vec<_> = funcs
         .iter()
@@ -136,7 +143,11 @@ pub(crate) fn print_explain_output(
         let shown = critical.len() + high.len();
         let hidden = lower.len();
         println!("{} functions shown ({} medium/low omitted)", shown, hidden);
-        println!("Use --top 0 to show all  ·  --top N for a different limit  ·  --format json for full output");
+        println!("Use --top 0 --explain to show all  ·  --top N for a different limit  ·  --format json for full output");
+    }
+
+    if !funcs.iter().any(|f| f.explanation.is_some()) {
+        println!("No risk explanations: they need a trained ranker (run `hotspots train .`)");
     }
 
     Ok(())
