@@ -15,19 +15,19 @@ pub fn find_function_by_start<'a>(
     start_byte: usize,
     func_kinds: &[&str],
 ) -> Option<Node<'a>> {
-    if func_kinds.contains(&node.kind()) && node.start_byte() == start_byte {
-        return Some(node);
-    }
-
-    let mut cursor = node.walk();
-    for child in node.children(&mut cursor) {
+    let mut stack = vec![node];
+    while let Some(node) = stack.pop() {
+        if func_kinds.contains(&node.kind()) && node.start_byte() == start_byte {
+            return Some(node);
+        }
+        let mut cursor = node.walk();
         // A match starts at `start_byte`, so skip subtrees whose range cannot contain it.
-        if child.start_byte() > start_byte || child.end_byte() <= start_byte {
-            continue;
-        }
-        if let Some(found) = find_function_by_start(child, start_byte, func_kinds) {
-            return Some(found);
-        }
+        let mut children: Vec<_> = node
+            .children(&mut cursor)
+            .filter(|c| c.start_byte() <= start_byte && c.end_byte() > start_byte)
+            .collect();
+        children.reverse();
+        stack.extend(children);
     }
 
     None

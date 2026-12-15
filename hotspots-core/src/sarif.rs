@@ -150,12 +150,7 @@ fn rules() -> Vec<SarifRule> {
 /// Strip `repo_root` from an absolute file path to produce a repo-relative URI.
 /// Falls back to the original path if stripping fails (e.g. path is already relative).
 fn to_relative_uri(file: &str, repo_root: &Path) -> String {
-    let path = Path::new(file);
-    // Normalize away any `.` components before stripping
-    let stripped = path
-        .strip_prefix(repo_root)
-        .ok()
-        .map(|p| p.to_string_lossy().replace('\\', "/"))
+    let stripped = crate::repo_paths::strip_repo_root(file, repo_root)
         .unwrap_or_else(|| file.replace('\\', "/"));
     // Remove any leading "./" that may remain
     stripped.trim_start_matches("./").to_string()

@@ -35,8 +35,8 @@
 //! `Inconclusive` readings do not count as either a hit or a miss — they are
 //! passed through unchanged and do not reset or extend the streak.
 
+use crate::repo_paths::{make_rel, repo_prefixes};
 use crate::snapshot::FunctionSnapshot;
-use crate::trainer::{make_rel, repo_prefixes};
 use serde::{Deserialize, Serialize};
 use std::collections::HashSet;
 use std::path::{Path, PathBuf};

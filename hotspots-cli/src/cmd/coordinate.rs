@@ -164,6 +164,34 @@ fn staged_files(repo_root: &Path) -> Result<Vec<String>> {
         .collect())
 }
 
+/// Normalizes a `--files` path to the repo-root-relative, `./`-free form git
+/// itself emits (and that `compute_history_signals_for_repo` keys its map
+/// by). Without this, a caller-supplied `./foo.rs` or an absolute path
+/// silently misses the lookup and reports as a zero-history file instead of
+/// erroring — see `resolve_input_files`'s doc comment for why only `--files`
+/// needs this (`--diff`/`--staged` get paths from git already).
+fn normalize_file_path(file: &str, repo_root: &Path) -> String {
+    let path = Path::new(file);
+    let relative = if path.is_absolute() {
+        match path
+            .canonicalize()
+            .ok()
+            .and_then(|canon| canon.strip_prefix(repo_root).ok().map(Path::to_path_buf))
+        {
+            Some(rel) => rel,
+            None => return file.to_string(),
+        }
+    } else {
+        path.to_path_buf()
+    };
+    relative
+        .components()
+        .filter(|c| !matches!(c, std::path::Component::CurDir))
+        .collect::<PathBuf>()
+        .to_string_lossy()
+        .replace(std::path::MAIN_SEPARATOR, "/")
+}
+
 /// Resolves the input file set from whichever of `--files`/`--diff`/`--staged`
 /// was provided, enforcing mutual exclusion. Pure dispatch logic split out
 /// from `handle_coordinate` so it's unit-testable without a real repo or git
@@ -181,8 +209,9 @@ fn resolve_input_files(args: &CoordinateArgs, repo_root: &Path) -> Result<Vec<St
     if let Some(files) = &args.files {
         Ok(files
             .split(',')
-            .map(|s| s.trim().to_string())
+            .map(|s| s.trim())
             .filter(|s| !s.is_empty())
+            .map(|s| normalize_file_path(s, repo_root))
             .collect())
     } else if let Some(diff_text) = &args.diff {
         Ok(extract_files_from_diff(diff_text))
@@ -375,6 +404,26 @@ mod tests {
         let args = args_with(Some("a.rs, b.rs ,,c.rs"), None, false);
         let files = resolve_input_files(&args, Path::new(".")).unwrap();
         assert_eq!(files, vec!["a.rs", "b.rs", "c.rs"]);
+    }
+
+    #[test]
+    fn resolve_input_files_strips_leading_curdir() {
+        let args = args_with(Some("./a.rs"), None, false);
+        let files = resolve_input_files(&args, Path::new(".")).unwrap();
+        assert_eq!(files, vec!["a.rs"]);
+    }
+
+    #[test]
+    fn resolve_input_files_makes_absolute_path_repo_relative() {
+        let tmp = tempfile::tempdir().unwrap();
+        let repo_root = tmp.path().canonicalize().unwrap();
+        std::fs::create_dir(repo_root.join("src")).unwrap();
+        std::fs::write(repo_root.join("src").join("a.rs"), "").unwrap();
+        let abs = repo_root.join("src").join("a.rs");
+
+        let args = args_with(Some(abs.to_str().unwrap()), None, false);
+        let files = resolve_input_files(&args, &repo_root).unwrap();
+        assert_eq!(files, vec!["src/a.rs"]);
     }
 
     #[test]

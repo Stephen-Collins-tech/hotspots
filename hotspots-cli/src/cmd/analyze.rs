@@ -464,7 +464,7 @@ fn handle_axes(
     .context("failed to build snapshot for --axes ranking")?;
     snapshot.populate_history_signals(&repo_root);
 
-    use hotspots_core::trainer::{make_rel, repo_prefixes};
+    use hotspots_core::repo_paths::{make_rel, repo_prefixes};
     let (prefix_can, prefix_raw) = repo_prefixes(&repo_root);
     let partner_scores: std::collections::HashMap<String, f64> = snapshot
         .functions
@@ -594,7 +594,7 @@ fn handle_snapshot_mode(
     if matches!(format, OutputFormat::Text) && !explain && !matches!(level, Some(OutputLevel::File))
     {
         anyhow::bail!(
-            "text format without --explain is not supported (use --format json or add --explain)"
+            "text format without --explain is not supported (add --explain, or use --format json or --level file)"
         );
     }
 
@@ -689,7 +689,7 @@ fn apply_directed_coupling(
     snapshot: &mut Snapshot,
     dc_fetch: &hotspots_core::coupling::DirectedCouplingFetch,
 ) {
-    use hotspots_core::trainer::{make_rel, repo_prefixes};
+    use hotspots_core::repo_paths::{make_rel, repo_prefixes};
     let (prefix_can, prefix_raw) = repo_prefixes(repo_root);
     let partner_scores: std::collections::HashMap<String, f64> = snapshot
         .functions
@@ -823,7 +823,7 @@ fn emit_text_output(
         explain::print_explain_output(snapshot, total_function_count, color)?;
     } else {
         anyhow::bail!(
-            "text format without --explain is not supported (use --format json or add --explain)"
+            "text format without --explain is not supported (add --explain, or use --format json or --level file)"
         );
     }
     Ok(())

@@ -559,9 +559,9 @@ impl Snapshot {
     /// the repo happens to be checked out. Call this after anything that looks functions up
     /// by their analysis-time (absolute) path, such as the call graph.
     pub fn relativize_paths(&mut self, repo_root: &Path) {
-        let (prefix_can, prefix_raw) = crate::trainer::repo_prefixes(repo_root);
+        let (prefix_can, prefix_raw) = crate::repo_paths::repo_prefixes(repo_root);
         for function in &mut self.functions {
-            let rel = crate::trainer::make_rel(&function.file, &prefix_can, &prefix_raw);
+            let rel = crate::repo_paths::make_rel(&function.file, &prefix_can, &prefix_raw);
             if rel == function.file {
                 continue;
             }
