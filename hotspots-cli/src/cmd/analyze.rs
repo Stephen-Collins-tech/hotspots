@@ -817,7 +817,7 @@ fn emit_text_output(
         co_change_min_count,
     );
     if level == Some(OutputLevel::File) {
-        explain::print_file_risk_output(&aggregates.file_risk, top)?;
+        explain::print_file_risk_output(&aggregates.file_risk, &snapshot.functions, top)?;
     } else if explain {
         let color = std::io::stdout().is_terminal() && std::env::var_os("NO_COLOR").is_none();
         explain::print_explain_output(snapshot, total_function_count, color)?;
