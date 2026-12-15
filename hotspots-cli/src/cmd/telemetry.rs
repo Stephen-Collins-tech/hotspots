@@ -84,12 +84,11 @@ fn state_path() -> Option<PathBuf> {
 }
 
 fn hotspots_home_file(file_name: &str) -> Option<PathBuf> {
-    let home = std::env::var_os("HOME").or_else(|| std::env::var_os("USERPROFILE"))?;
-    Some(PathBuf::from(home).join(".hotspots").join(file_name))
+    crate::user_dirs::state_file(file_name)
 }
 
 /// Best-effort one-time notice pointing a brand-new user at the docs site.
-/// Shown exactly once: presence of `~/.hotspots/first_run_notice_shown`
+/// Shown exactly once: presence of `first_run_notice_shown` in the per-user state dir
 /// means it has already run. Never fails or blocks: I/O errors are swallowed.
 pub(crate) fn maybe_print_first_run_notice() {
     let Some(marker_path) = hotspots_home_file(FIRST_RUN_MARKER_FILE) else {
