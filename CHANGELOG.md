@@ -18,6 +18,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Features
 - Order file view by highest function activity risk (#408)
+- Add exposure ranking axis via analyze --rank exposure (#423)
 
 ## [5.3.3] - 2026-12-09
 
