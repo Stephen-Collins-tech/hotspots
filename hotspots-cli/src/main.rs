@@ -100,6 +100,12 @@ enum Commands {
         #[arg(long)]
         axes: bool,
 
+        /// Print a single ranked list for one axis (currently only `exposure`:
+        /// touch count, recency, and size combined with fixed constants).
+        /// Mutually exclusive with --axes. Use --top to control list size.
+        #[arg(long, value_name = "AXIS")]
+        rank: Option<String>,
+
         /// Report ownership risk instead of analyzing: comma-separated list of files
         /// (was `hotspots coordinate --files`)
         #[arg(long, value_name = "FILES")]
@@ -295,6 +301,7 @@ fn main() -> anyhow::Result<()> {
             html_output,
             cold_start,
             axes,
+            rank,
             files,
             diff,
             staged,
@@ -326,6 +333,7 @@ fn main() -> anyhow::Result<()> {
             html_output,
             cold_start,
             axes,
+            rank,
             files,
             diff,
             staged,

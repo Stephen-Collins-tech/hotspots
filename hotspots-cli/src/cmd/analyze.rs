@@ -31,6 +31,8 @@ pub(crate) struct AnalyzeArgs {
     /// Print three independent ranked sections (Risk, Coupling, Ownership)
     /// instead of a single merged list.
     pub axes: bool,
+    /// Print a single ranked list for one axis (only `exposure` is accepted).
+    pub rank: Option<String>,
     /// Comma-separated file list for the absorbed `coordinate` ownership-risk report.
     pub files: Option<String>,
     /// Derive the coordinate file set from a unified diff read on stdin.
@@ -81,6 +83,11 @@ fn validate_dispatch_flags(args: &AnalyzeArgs) -> anyhow::Result<()> {
     if args.axes && args.cold_start {
         anyhow::bail!("--axes and --cold-start are mutually exclusive");
     }
+    if let Some(axis) = args.rank.as_deref() {
+        if axis != "exposure" {
+            anyhow::bail!("invalid --rank value '{axis}': accepted values are: exposure");
+        }
+    }
 
     let prune_sub_flags_set =
         args.unreachable || args.older_than.is_some() || args.compact.is_some() || args.dry_run;
@@ -95,6 +102,7 @@ fn validate_dispatch_flags(args: &AnalyzeArgs) -> anyhow::Result<()> {
     let active = [
         args.cold_start,
         args.axes,
+        args.rank.is_some(),
         coordinate_requested,
         args.prune,
         config_requested,
@@ -105,7 +113,7 @@ fn validate_dispatch_flags(args: &AnalyzeArgs) -> anyhow::Result<()> {
     .count();
     if active > 1 {
         anyhow::bail!(
-            "--cold-start, --axes, --prune, --show-config/--validate-config, --help-agent, and \
+            "--cold-start, --axes, --rank, --prune, --show-config/--validate-config, --help-agent, and \
              the coordinate flags (--files/--diff/--staged/--ownership) are mutually exclusive"
         );
     }
@@ -274,6 +282,7 @@ pub(crate) fn handle_analyze(args: AnalyzeArgs) -> anyhow::Result<()> {
         html_output,
         cold_start,
         axes,
+        rank,
         no_hints,
         no_gitignore,
         verbose,
@@ -331,6 +340,17 @@ pub(crate) fn handle_analyze(args: AnalyzeArgs) -> anyhow::Result<()> {
             verbose,
         );
         return result;
+    }
+
+    if let Some(axis_name) = rank {
+        return handle_rank(
+            &normalized_path,
+            &resolved_config,
+            &axis_name,
+            effective_top,
+            format,
+            verbose,
+        );
     }
 
     // Snapshot mode is the only analysis mode now (post-v4.0.0's `--mode
@@ -516,6 +536,70 @@ fn handle_axes(
         println!();
     }
 
+    Ok(())
+}
+
+/// `--rank <axis>`: prints one ranked list for a single axis (currently only
+/// `exposure`), unblended with any other signal.
+fn handle_rank(
+    path: &Path,
+    resolved_config: &hotspots_core::ResolvedConfig,
+    axis_name: &str,
+    top: Option<usize>,
+    format: OutputFormat,
+    verbose: bool,
+) -> anyhow::Result<()> {
+    use hotspots_core::ranking::{rank_by_axis, HotspotAxis};
+
+    let (axis, header) = match axis_name {
+        "exposure" => (HotspotAxis::Exposure, "Exposure Hotspots"),
+        other => anyhow::bail!("invalid --rank value '{other}': accepted values are: exposure"),
+    };
+    if !matches!(format, OutputFormat::Text | OutputFormat::Json) {
+        anyhow::bail!("--rank only supports --format text or --format json");
+    }
+
+    let repo_root = find_repo_root(path)?;
+    let analysis_progress = make_analysis_progress();
+    let reports = hotspots_core::analyze_with_progress(
+        path,
+        AnalysisOptions {
+            min_lrs: None,
+            top_n: None,
+            file_allowlist: None,
+            verbose,
+        },
+        Some(resolved_config),
+        Some(analysis_progress.as_ref()),
+    )?;
+
+    let snapshot = build_enriched_snapshot(&repo_root, reports, false)
+        .context("failed to build snapshot for --rank ranking")?;
+
+    let top_n = match top {
+        Some(0) => snapshot.functions.len(),
+        Some(n) => n,
+        None => 10,
+    };
+    let ranked = rank_by_axis(&snapshot.functions, axis, top_n);
+
+    if matches!(format, OutputFormat::Json) {
+        let envelope = serde_json::json!({
+            "schema_version": hotspots_core::snapshot::SNAPSHOT_SCHEMA_VERSION,
+            "rank": ranked,
+        });
+        println!("{}", serde_json::to_string_pretty(&envelope)?);
+        return Ok(());
+    }
+
+    println!("{header}");
+    if ranked.is_empty() {
+        println!("  (no qualifying files)");
+    }
+    for r in &ranked {
+        println!("  {:.4}  {}", r.score, r.file);
+    }
+    println!();
     Ok(())
 }
 
@@ -1516,6 +1600,7 @@ mod validate_analyze_flags_tests {
             html_output: None,
             cold_start: false,
             axes: false,
+            rank: None,
             files: None,
             diff: false,
             staged: false,
@@ -1559,6 +1644,31 @@ mod validate_analyze_flags_tests {
     fn cold_start_and_axes_are_mutually_exclusive() {
         assert!(validate_analyze_flags(&AnalyzeArgs {
             cold_start: true,
+            axes: true,
+            ..base_args()
+        })
+        .is_err());
+    }
+
+    #[test]
+    fn rank_accepts_exposure_only() {
+        assert!(validate_analyze_flags(&AnalyzeArgs {
+            rank: Some("exposure".into()),
+            ..base_args()
+        })
+        .is_ok());
+        let err = validate_analyze_flags(&AnalyzeArgs {
+            rank: Some("bogus".into()),
+            ..base_args()
+        })
+        .unwrap_err();
+        assert!(err.to_string().contains("accepted values are: exposure"));
+    }
+
+    #[test]
+    fn rank_and_axes_are_mutually_exclusive() {
+        assert!(validate_analyze_flags(&AnalyzeArgs {
+            rank: Some("exposure".into()),
             axes: true,
             ..base_args()
         })

@@ -31,6 +31,7 @@ used to be `--mode snapshot` (the only mode that survived #375's removal of `--m
 | `--no-persist` | off | Skip writing snapshot to disk (persisted by default) |
 | `--all-functions` | off | Output flat array instead of triage buckets (JSON format only) |
 | `--axes` | off | Print three independent ranked sections — Risk, Coupling, Ownership — instead of a single merged list. Files may appear in more than one section; overlap is not deduplicated. `--top` controls section size |
+| `--rank <axis>` | none | Print a single ranked list for one axis. Only `exposure` is accepted: a score from each file's touch count, days since last change, and LOC, using fixed constants (no per-repo statistics). Mutually exclusive with `--axes`. `--top` controls list size. JSON output uses a `rank` key |
 | `--cold-start` | off | Gini/label-density-gated ranking with no trained ranker required — see [Cold-Start Ranking](#cold-start-ranking) |
 | `--no-hints` | off | Suppress informational stderr hints (e.g. the train-eligibility hint below) |
 | `--no-gitignore` | off | Don't add `.hotspots/` to `.gitignore` (hotspots does this once, on first write, and prints a one-line stderr notice when it does). Falls back to a local-only entry in `.git/info/exclude` instead, so `.hotspots/` still doesn't show up as untracked. Same effect as the config file's `"gitignore": false` |
@@ -72,7 +73,7 @@ used to be `--mode snapshot` (the only mode that survived #375's removal of `--m
 - `--explain` and `--level` are mutually exclusive
 - `--force` and `--no-persist` are mutually exclusive
 - Text format requires `--explain` or `--level`
-- `--cold-start`, `--axes`, `--prune`, `--show-config`/`--validate-config`, `--help-agent`, and
+- `--cold-start`, `--axes`, `--rank`, `--prune`, `--show-config`/`--validate-config`, `--help-agent`, and
   the ownership-risk flags (`--files`/`--diff`/`--staged`/`--ownership`) are all mutually
   exclusive with each other and with a plain analysis
 - `--unreachable`/`--older-than`/`--compact`/`--dry-run` require `--prune`; `--older-than`
