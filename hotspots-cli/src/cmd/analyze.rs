@@ -4,6 +4,7 @@ use crate::{OutputFormat, OutputLevel};
 use anyhow::Context;
 use hotspots_core::gate::{check_gate_smoothed, GateConfig, GateVerdict};
 use hotspots_core::git;
+use hotspots_core::ranking::exposure_score;
 use hotspots_core::snapshot::{self, Snapshot};
 use hotspots_core::{analyze_with_progress, AnalysisOptions};
 use std::io::{IsTerminal, Read};
@@ -982,8 +983,8 @@ fn apply_top_n(
     let is_text = matches!(format, OutputFormat::Text);
     if !is_aggregate_level && (top.is_some() || (is_text && explain)) {
         snapshot.functions.sort_by(|a, b| {
-            let a_score = a.activity_risk.unwrap_or(a.lrs);
-            let b_score = b.activity_risk.unwrap_or(b.lrs);
+            let a_score = exposure_score(a).unwrap_or(0.0);
+            let b_score = exposure_score(b).unwrap_or(0.0);
             b_score
                 .partial_cmp(&a_score)
                 .unwrap_or(std::cmp::Ordering::Equal)
