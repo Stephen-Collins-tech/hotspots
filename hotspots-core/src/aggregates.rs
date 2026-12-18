@@ -9,6 +9,7 @@
 
 use crate::delta::Delta;
 use crate::git;
+use crate::ranking::exposure_score;
 use crate::risk::RiskBand;
 use crate::snapshot::{FunctionSnapshot, Snapshot};
 use crate::views::agent::{to_agent_view, AgentFunctionView};
@@ -229,7 +230,7 @@ pub struct AgentArchitectureView {
 /// snapshot and its aggregates — the default `analyze --mode snapshot --format
 /// json` shape (i.e. without `--all-functions`).
 ///
-/// Groups functions by activity tier, sorts each group by `activity_risk` descending,
+/// Groups functions by activity tier, sorts each group by `exposure_score` descending,
 /// and returns top-N per tier. Co-change is split into hidden pairs only, capped at
 /// top 20 by coupling_ratio. File risk is capped at top 10.
 pub fn compute_agent_sections(
@@ -244,11 +245,11 @@ pub fn compute_agent_sections(
             .iter()
             .partition(|f| f.tier.as_deref() == Some("active"));
 
-    // Sort each group by activity_risk descending
+    // Sort each group by exposure_score descending
     let sort_by_risk = |fns: &mut Vec<&FunctionSnapshot>| {
         fns.sort_by(|a, b| {
-            let a_score = a.activity_risk.unwrap_or(a.lrs);
-            let b_score = b.activity_risk.unwrap_or(b.lrs);
+            let a_score = exposure_score(a).unwrap_or(0.0);
+            let b_score = exposure_score(b).unwrap_or(0.0);
             b_score
                 .partial_cmp(&a_score)
                 .unwrap_or(std::cmp::Ordering::Equal)

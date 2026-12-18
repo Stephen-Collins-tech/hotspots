@@ -6,6 +6,7 @@
 use crate::aggregates::SnapshotAggregates;
 use crate::delta::{Delta, FunctionDeltaEntry, FunctionStatus};
 use crate::policy::PolicyResults;
+use crate::ranking::exposure_score;
 use crate::risk::{RiskBand, RiskThresholds};
 use crate::snapshot::{CommitInfo, FunctionSnapshot, Snapshot, SnapshotSummary};
 
@@ -1830,9 +1831,9 @@ fn render_function_risk_gallery(functions: &[FunctionSnapshot]) -> String {
         .max(1.0);
     let mut sorted = functions.iter().collect::<Vec<_>>();
     sorted.sort_by(|a, b| {
-        b.activity_risk
-            .unwrap_or(b.lrs)
-            .partial_cmp(&a.activity_risk.unwrap_or(a.lrs))
+        exposure_score(b)
+            .unwrap_or(0.0)
+            .partial_cmp(&exposure_score(a).unwrap_or(0.0))
             .unwrap_or(std::cmp::Ordering::Equal)
             .then_with(|| {
                 b.lrs
@@ -2106,10 +2107,10 @@ fn render_functions_table(functions: &[FunctionSnapshot]) -> String {
     )
 }
 
-fn by_activity_risk_desc(a: &&FunctionSnapshot, b: &&FunctionSnapshot) -> std::cmp::Ordering {
-    b.activity_risk
-        .unwrap_or(b.lrs)
-        .partial_cmp(&a.activity_risk.unwrap_or(a.lrs))
+fn by_exposure_desc(a: &&FunctionSnapshot, b: &&FunctionSnapshot) -> std::cmp::Ordering {
+    exposure_score(b)
+        .unwrap_or(0.0)
+        .partial_cmp(&exposure_score(a).unwrap_or(0.0))
         .unwrap_or(std::cmp::Ordering::Equal)
 }
 
@@ -2119,7 +2120,7 @@ fn render_next_actions(functions: &[FunctionSnapshot]) -> String {
         .iter()
         .filter(|f| f.tier.as_deref() == Some("active"))
         .collect();
-    candidates.sort_by(by_activity_risk_desc);
+    candidates.sort_by(by_exposure_desc);
     candidates.truncate(3);
     if candidates.is_empty() {
         return String::new();
@@ -2194,7 +2195,7 @@ fn render_triage_panel(functions: &[FunctionSnapshot]) -> String {
         .count();
 
     let mut top_risks: Vec<&FunctionSnapshot> = functions.iter().collect();
-    top_risks.sort_by(by_activity_risk_desc);
+    top_risks.sort_by(by_exposure_desc);
     top_risks.truncate(15);
     let count = top_risks.len();
 
