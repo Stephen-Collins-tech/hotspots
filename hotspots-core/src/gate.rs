@@ -6,7 +6,7 @@
 //! 1. Scan the last 90 days of git history for commits whose message matches a
 //!    fix-keyword heuristic (same as `detect_fix_commit`).
 //! 2. Collect the set of files touched by those fix commits.
-//! 3. Take the top-N functions by their current hotspot score (activity_risk or lrs).
+//! 3. Take the top-N functions by their current hotspot score (exposure_score).
 //! 4. Compute P@10: of the top-10 functions, how many are in fix-touched files?
 //! 5. If P@10 < threshold → the ranker has failed; return `GateVerdict::Suppressed`.
 //!
@@ -370,6 +370,29 @@ mod tests {
         let fns = stub_fns(&files);
         let fix_files = fix_set(&["bug.rs"]);
         assert!((precision_at_k(&fns, &fix_files, 10, "", "") - 0.1).abs() < 1e-9);
+    }
+
+    #[test]
+    fn test_precision_at_k_depends_on_sort_order() {
+        // Regression for the bug where a caller passed functions in an
+        // arbitrary (e.g. function_id) order instead of sorted descending
+        // by score: check_gate's top-N slice silently picks up the wrong
+        // functions and P@10 is computed against the wrong population.
+        let files = [
+            "bug.rs", "s2.rs", "s3.rs", "s4.rs", "s5.rs", "s6.rs", "s7.rs", "s8.rs", "s9.rs",
+            "s10.rs", "s11.rs", "s12.rs",
+        ];
+        let fix_files = fix_set(&["bug.rs"]);
+
+        // Sorted descending by score (bug.rs first, as check_gate expects).
+        let sorted = stub_fns(&files);
+        assert!((precision_at_k(&sorted, &fix_files, 10, "", "") - 0.1).abs() < 1e-9);
+
+        // Same functions, reversed — simulates an unsorted caller where
+        // bug.rs's low-score duplicate falls outside the top-10 window.
+        let mut unsorted = sorted.clone();
+        unsorted.reverse();
+        assert_eq!(precision_at_k(&unsorted, &fix_files, 10, "", ""), 0.0);
     }
 
     #[test]
