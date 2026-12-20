@@ -7,6 +7,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Bug Fixes
+- Drop --min-lrs from Action's diff --auto-analyze fallback (#426)
+- Sort functions by score before the suppression gate check (#427)
+
+
 ### Features
 - Default to exposure ranking, deprecate activity_risk as sort key (#424)
 
