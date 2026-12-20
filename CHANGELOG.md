@@ -14,6 +14,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Features
 - Default to exposure ranking, deprecate activity_risk as sort key (#424)
+- Remove hotspots train subcommand (#428)
 
 ## [5.4.0] - 2026-12-16
 
