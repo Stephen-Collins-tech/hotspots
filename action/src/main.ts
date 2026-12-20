@@ -412,7 +412,6 @@ export async function runDiffAutoAnalyze(
   const args: string[] = ['diff', '--auto-analyze'];
 
   if (policyGateEnabled(inputs.policy)) args.push('--policy');
-  if (inputs.minLrs) args.push('--min-lrs', inputs.minLrs);
   if (inputs.config) args.push('--config', inputs.config);
   args.push('--format', 'json');
 
