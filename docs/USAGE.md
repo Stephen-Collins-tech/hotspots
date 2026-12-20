@@ -20,7 +20,6 @@ Every `analyze` run captures a full analysis tied to the current git commit and,
 default, writes it to disk. This enables:
 - Diff comparisons (`hotspots diff`)
 - HTML trend charts
-- Trained ranker scoring
 
 ```bash
 # Capture current state (persisted by default)
@@ -47,8 +46,7 @@ hotspots analyze . --format text --level file
 
 Files are ordered by the highest `activity_risk` of any function in them, so the view agrees with
 the function list and answers "which files should I open first?" Complexity alone misses what is
-changing; `activity_risk` includes change history. If a trained ranker is active
-(`.hotspots/ranker.json`), its scores are used, as in the function list.
+changing; `activity_risk` includes change history.
 
 Each file also shows its risk score, `max_cc×0.4 + avg_cc×0.3 + log2(fn_count+1)×0.2`, which
 describes structure only. With `HOTSPOTS_SKIP_TOUCH_METRICS=1`, or without git history, there is no
@@ -56,17 +54,16 @@ activity to rank by: files are ordered by that risk score and the title says so.
 
 ## Cold-Start Ranking
 
-`hotspots train` needs at least 50 functions and enough confirmed fix-commit labels
-(≥ 5 positive / ≥ 10 negative) to fit a ranker — a repo that's brand new to hotspots, or
-one with too little confirmed-fix history, doesn't clear that bar. `--cold-start` gives
-those repos a ranking anyway, with no trained model required:
+A repo that's brand new to hotspots has too little history for the default ranking's
+activity signal to be reliable. `--cold-start` gives those repos a ranking anyway, with no
+label data required:
 
 ```bash
 hotspots analyze . --cold-start
 hotspots analyze . --cold-start --top 20
 ```
 
-It skips the trained-ranker/snapshot pipeline entirely (mutually exclusive with `--axes`
+It skips the default snapshot pipeline entirely (mutually exclusive with `--axes`
 and every other absorbed-subcommand flag) and picks one of three strategies per-repo,
 printed as the route before the ranked list:
 
@@ -352,15 +349,15 @@ hotspots analyze . --format text --level file
 
 Color-coded by risk band (critical=red, high=yellow, moderate=blue, low=green). Disable: `NO_COLOR=1 hotspots analyze ...`.
 
-The `--explain` view adds per-function risk breakdown. When a trained ranker is active (run `hotspots train` first), it also emits a `✦` phrase line for each CRITICAL/HIGH function derived from which signals are in the top 20th percentile for the repo — e.g.:
+The `--explain` view adds per-function risk breakdown, including a `✦` phrase line for each
+CRITICAL/HIGH function derived from which signals are in the top 20th percentile for the
+repo — e.g.:
 
 ```
   0.56  hotspots-core/src/aggregates.rs:694  compute_module_instability_from_edges
          ✦ Tightly coupled to other hotspots, depended on by many callers, and high cyclomatic complexity.
            Worth prioritising before next release.
 ```
-
-No `✦` lines appear without a trained ranker.
 
 **Score saturation note.** When 5 or more functions land in the CRITICAL band
 with LRS scores within 1.0 of each other, text output (both `analyze` and
@@ -477,87 +474,6 @@ hotspots analyze --prune --unreachable --older-than 30
 hotspots analyze --prune --compact 1 --dry-run
 hotspots analyze --prune --compact 1
 ```
-
-## Training a Repo-Specific Ranker
-
-By default, hotspots ranks by LRS. Training fits a model from your repo's bug-fix history to re-rank based on which structural features actually predict bugs in *your* codebase.
-
-```bash
-# File-level labels (fast); always runs a pre-flight screen and a post-training P@K eval
-hotspots train .
-
-# Blame-based function-level labels (more precise, slower)
-hotspots train . --blame
-```
-
-There is no `--eval` flag — the P@K report always prints after a successful training run:
-```
-P@K evaluation (365-day fix-label window):
-  K      P@K      eval_base_rate
-  10     0.400    0.084
-  20     0.300    0.084
-```
-
-`eval_base_rate` is the repo-wide positive-label fraction at evaluation time — a different
-population from the `train_base_rate` printed in the training summary line (the positive
-fraction of the *sampled training rows*), so the two can legitimately differ even over the
-same snapshot. If `P@K` is well above `eval_base_rate`, apply the model. If `P@K ≈
-eval_base_rate`, skip it — the default LRS ranking is just as good.
-
-Once `.hotspots/ranker.json` exists, every `hotspots analyze` loads it automatically, and prints which model class is in effect:
-
-```
-hotspots: using trained ranker (model class: Ridge)
-```
-
-Training requires: ≥ 50 functions in snapshot, ≥ 5 positive and ≥ 10 negative labels from fix commits. Fix keywords: `fix:`, `bug`, `patch`, `hotfix`, `regression`, `defect`.
-
-When no ranker is loaded yet and a repo clears these same thresholds, `hotspots analyze` prints a one-line hint pointing at `train` (suppress with `--no-hints`):
-```
-hint: this repo has enough fix-commit history to train a repo-specific ranker — run `hotspots train .` to check if it beats the default ranking
-```
-Clearing the thresholds means training is *possible*, not that it will help — check the P@K vs. eval_base_rate output above before relying on it. The label check behind the hint is cached per-commit in `.hotspots/train_hint_cache.json` so repeated `analyze` runs don't repeat the fix-commit history scan.
-
-Training is most valuable on repos with 1+ year of history, recognizable fix-commit conventions, and bug clusters in specific files. There is no `--screen` flag to check suitability separately — every `train` run screens the repo first and aborts with `SKIP_FT` before fitting anything if the signal is too flat.
-
-### Ridge vs. RandomForest: automatic model class selection
-
-`hotspots train` doesn't always fit a RandomForest. Before training, it runs a quick
-pre-flight comparison — the **regime screener** — to check whether a plain linear
-model (Ridge regression) already predicts which functions were touched by fix commits
-(the same fix-commit labels described above) as well as a forest does. If so, it fits
-Ridge instead and skips RandomForest training entirely.
-
-Why this matters: on repos where the relationship between features (churn, coupling,
-LRS, etc.) and bug-proneness is essentially linear, a RandomForest adds complexity
-(harder to reason about, slower to train, more prone to overfitting on ties) without
-improving ranking quality. The screener catches this automatically so you don't have to
-guess.
-
-You'll see the verdict printed during training:
-
-```
-Model class: Ridge (regime=LINEAR, Δρ=+0.03) — RandomForest training skipped
-```
-
-or, when trees add real lift:
-
-```
-Model class: RandomForest (regime=STRONG, Δρ=+0.14)
-```
-
-Verdicts:
-
-| Verdict | Meaning | Model used |
-|---|---|---|
-| `LINEAR` | Δρ < 0.03 — Ridge matches RandomForest | Ridge |
-| `WEAK` | 0.03 ≤ Δρ ≤ 0.10 — modest tree advantage | RandomForest |
-| `STRONG` | Δρ > 0.10 — trees clearly help | RandomForest |
-| `UNRELIABLE` | Too few positive labels to trust the comparison | RandomForest (safe default) |
-
-This selection is fully automatic — there's no flag to control it. The chosen model
-class is saved in `ranker.json` and reused every time `hotspots analyze` scores your
-repo, so you always know which kind of model produced your rankings.
 
 ## AI Integration
 

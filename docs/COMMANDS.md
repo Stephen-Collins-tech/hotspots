@@ -1,6 +1,6 @@
 # Commands
 
-Hotspots has three commands. This page says why each one exists, when to reach for it, how
+Hotspots has two commands. This page says why each one exists, when to reach for it, how
 to run it, how to read what it prints, and how it relates to the others. The full flag
 tables are in the [CLI & Config Reference](REFERENCE.md); workflows are in
 [Usage & Workflows](USAGE.md).
@@ -9,7 +9,6 @@ tables are in the [CLI & Config Reference](REFERENCE.md); workflows are in
 |---|---|
 | [`analyze`](#analyze) | Score every function and show where to look first (plus ownership, pruning, config and agent-contract flags) |
 | [`diff`](#diff) | Show what a change did to risk between two git refs |
-| [`train`](#train) | Fit a repo-specific ranker from your own bug-fix history |
 
 Two ideas run through all of them:
 
@@ -31,7 +30,7 @@ and tells you which ones deserve attention. Everything else builds on its output
 of smaller, related jobs — ownership risk for a file set, snapshot-storage maintenance,
 config inspection, and printing the agent contract — used to be separate subcommands; they
 are now flags on `analyze` instead (see below), so the CLI has one entry point for anything
-that isn't `diff` or `train`.
+that isn't `diff`.
 
 **When to use it.** Any time you want to know where the risky code is: locally while
 reviewing a repo, in CI on every pull request, or to produce a report to share.
@@ -58,8 +57,8 @@ code to a prior commit, optionally gating with `--policy`) are `diff`'s job, not
   highest function `activity_risk`.
 - `--axes` prints three separate rankings, Risk, Coupling and Ownership, instead of one
   merged list, because a file can be a problem for different reasons.
-- `--cold-start` ranks a repo that has too little bug-fix history to train on. It picks a
-  strategy per repo and prints which one it used.
+- `--cold-start` ranks a repo that has too little bug-fix history for the default ranking's
+  activity signal to be reliable. It picks a strategy per repo and prints which one it used.
 - `--html-output PATH` (with a non-HTML `--format`) also writes the HTML report from the
   same analysis, so you get JSON and the report for one commit without analysing twice.
 - `--top`, `--min-lrs`, `--config` limit and tune the output; `--no-persist` (persisted by
@@ -76,8 +75,7 @@ risk cannot be lowered by a fix; it decays as the file goes quiet. Formats are `
 [the activity risk formula](https://github.com/Stephen-Collins-tech/hotspots-public-research/blob/main/docs/findings/activity-risk-formula.md) and
 [why the quadrant became an activity tier](https://github.com/Stephen-Collins-tech/hotspots-public-research/blob/main/docs/findings/quadrant-replaced-by-activity-tier.md).
 
-**How it relates to the others.** `diff` compares the snapshots `analyze` writes; `train`
-makes `analyze` rank with your repo's own history.
+**How it relates to the others.** `diff` compares the snapshots `analyze` writes.
 
 ### Ownership risk (`--files`/`--diff`/`--staged`/`--ownership`)
 
@@ -203,36 +201,3 @@ raw `file_risk_score` value does not calibrate as an absolute probability. Becau
 **How it relates to the others.** `diff --auto-analyze` with no explicit base is the same
 comparison against the parent commit, used by the GitHub Action; passing explicit refs lets
 you pick any two.
-
----
-
-## train
-
-**Why it exists.** Generic scoring treats every repo the same. `train` learns from a repo's
-own history of bug-fix commits which structural features actually predict fixes there, and
-saves a ranker that `analyze` then uses.
-
-**When to use it.** On a repo with a real fix history (enough confirmed fixes to learn from).
-For a repo without that, use `analyze --cold-start` instead.
-
-**How.**
-
-```bash
-hotspots train .          # train; the pre-flight screen and P@K eval always run
-hotspots train . --blame  # function-level labels (slower, more precise)
-```
-
-The model is written to `.hotspots/ranker.json`. Once it exists, every `analyze` run loads it
-and says so on stderr. Training always starts with a pre-flight data-quality screen (aborts
-if the repo's signal is too flat to be worth training on) and always ends with a Precision@K
-report — there is no `--screen`/`--eval` flag to gate either one, and no
-`--n-estimators`/`--max-depth`/`--quiet` either (tree count and depth use fixed defaults;
-progress verbosity follows whether stderr is a terminal).
-
-**Reading the output.** The P@K table reports Precision@K against the plain LRS ranking. If
-P@K is well above the base rate, keep the model; if it is about the base rate, skip it,
-because the default ranking is just as good. See
-[Training a Repo-Specific Ranker](USAGE.md#training-a-repo-specific-ranker).
-
-**How it relates to the others.** It only changes how `analyze` ranks. It does not change LRS,
-bands or policy results.

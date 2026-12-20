@@ -52,8 +52,6 @@ pub(crate) struct AnalyzeArgs {
     pub show_config: bool,
     pub validate_config: bool,
     pub help_agent: Option<crate::cmd::agent::AgentAction>,
-    /// Suppress the train-eligibility hint (and any other informational stderr hints).
-    pub no_hints: bool,
     /// Skip adding `.hotspots/` to the repo's `.gitignore`; fall back to a
     /// local-only entry in `.git/info/exclude` instead.
     pub no_gitignore: bool,
@@ -284,7 +282,6 @@ pub(crate) fn handle_analyze(args: AnalyzeArgs) -> anyhow::Result<()> {
         cold_start,
         axes,
         rank,
-        no_hints,
         no_gitignore,
         verbose,
         ..
@@ -376,7 +373,6 @@ pub(crate) fn handle_analyze(args: AnalyzeArgs) -> anyhow::Result<()> {
             html_output,
             skip_touch_metrics: env_flag_set("HOTSPOTS_SKIP_TOUCH_METRICS"),
             skip_gate: env_flag_set("HOTSPOTS_SKIP_GATE"),
-            no_hints,
             skip_gitignore_file: no_gitignore || resolved_config.gitignore_mutation_disabled,
             verbose,
         },
@@ -385,8 +381,8 @@ pub(crate) fn handle_analyze(args: AnalyzeArgs) -> anyhow::Result<()> {
 
 /// `hotspots analyze --cold-start`: Gini-gated cold-start routing.
 ///
-/// Skips the trained-ranker lookup entirely. Builds a snapshot with the cold-start
-/// history signals populated (but no touch/churn/call-graph work — not needed for the
+/// Builds a snapshot with the cold-start history signals populated (but no
+/// touch/churn/call-graph work — not needed for the
 /// 8-feature cold-start vector), runs `cold_start_rank()`, and prints the routing
 /// decision (Formula / Anomaly / UniformPrior) before the ranked list. Reads no
 /// fix-commit label data.
@@ -618,7 +614,6 @@ pub(crate) struct ModeOutputOptions {
     pub html_output: Option<PathBuf>,
     pub skip_touch_metrics: bool,
     pub skip_gate: bool,
-    pub no_hints: bool,
     /// Skip adding `.hotspots/` to the repo's `.gitignore`; fall back to a
     /// local-only entry in `.git/info/exclude` instead.
     pub skip_gitignore_file: bool,
@@ -668,7 +663,6 @@ fn handle_snapshot_mode(
         skip_gate,
         top,
         output,
-        no_hints,
         skip_gitignore_file,
         ..
     } = opts;
@@ -707,23 +701,10 @@ fn handle_snapshot_mode(
         snapshot::append_to_index(repo_root, &snapshot).context("failed to update index")?;
     }
 
-    let applied_model_class = apply_trained_ranker(repo_root, &mut snapshot);
-    let ranker_applied = applied_model_class.is_some();
-    if let Some(model_class) = &applied_model_class {
-        log_ranker_applied(model_class);
-    } else if !no_hints
-        && hotspots_core::trainer::check_train_eligibility_cached(&snapshot, repo_root, 365)
-    {
-        eprintln!(
-            "hint: this repo has enough fix-commit history to train a repo-specific ranker — \
-             run `hotspots train .` to check if it beats the default ranking"
-        );
-    }
-
-    // Populate explanation phrases for CRITICAL/HIGH functions when --explain is set
-    // and a trained ranker was applied. Percentiles are computed over all functions
-    // before top-N truncation so the reference distribution is repo-wide.
-    if ranker_applied && explain {
+    // Populate explanation phrases for CRITICAL/HIGH functions when --explain is set.
+    // Percentiles are computed over all functions before top-N truncation so the
+    // reference distribution is repo-wide.
+    if explain {
         populate_explanations(&mut snapshot);
     }
 
@@ -738,7 +719,7 @@ fn handle_snapshot_mode(
     // Inconclusive is silent — it fires on greenfield repos or non-conventional
     // commit histories and is not actionable.
     if !skip_gate {
-        warn_if_gate_suppressed(repo_root, &snapshot, ranker_applied);
+        warn_if_gate_suppressed(repo_root, &snapshot);
     }
 
     apply_top_n(&mut snapshot, format, explain, level, top);
@@ -790,15 +771,7 @@ fn apply_directed_coupling(
     snapshot.apply_directed_coupling_data(repo_root, &dc_scores);
 }
 
-fn log_ranker_applied(model_class: &hotspots_core::trainer::ModelClass) {
-    let label = match model_class {
-        hotspots_core::trainer::ModelClass::Ridge => "Ridge",
-        hotspots_core::trainer::ModelClass::RandomForest => "RandomForest",
-    };
-    eprintln!("hotspots: using trained ranker (model class: {label})");
-}
-
-fn warn_if_gate_suppressed(repo_root: &Path, snapshot: &Snapshot, ranker_applied: bool) {
+fn warn_if_gate_suppressed(repo_root: &Path, snapshot: &Snapshot) {
     // check_gate requires its input sorted descending by score; snapshot.functions
     // is still in function_id order at this point (apply_top_n's sort runs later),
     // so sort a copy here rather than relying on the caller's ordering.
@@ -817,18 +790,9 @@ fn warn_if_gate_suppressed(repo_root: &Path, snapshot: &Snapshot, ranker_applied
     else {
         return;
     };
-    if ranker_applied {
-        eprintln!(
-            "hotspots: activity ranker P@10={p_at_10:.2} (< {threshold:.2}); using trained ranker instead."
-        );
-    } else {
-        eprintln!(
-            "hotspots: warning: activity ranker P@10={p_at_10:.2} < {threshold:.2} — rankings may be misleading."
-        );
-        eprintln!(
-            "          Run `hotspots train` to fit a local ranker from this repo's fix history."
-        );
-    }
+    eprintln!(
+        "hotspots: warning: activity ranker P@10={p_at_10:.2} < {threshold:.2} — rankings may be misleading."
+    );
 }
 
 struct SnapshotOutputOpts {
@@ -1014,32 +978,8 @@ fn apply_top_n(
     }
 }
 
-/// If `.hotspots/ranker.json` exists, overwrite each function's `activity_risk`
-/// with the trained model's score. Returns the model class that was applied.
-/// Silent no-op (returns `None`) if the model is absent or fails to load.
-fn apply_trained_ranker(
-    repo_root: &Path,
-    snapshot: &mut Snapshot,
-) -> Option<hotspots_core::trainer::ModelClass> {
-    let model_path = snapshot::hotspots_dir(repo_root).join("ranker.json");
-    if !model_path.exists() {
-        return None;
-    }
-    let model = match hotspots_core::trainer::RankerModel::load(&model_path) {
-        Ok(m) => m,
-        Err(e) => {
-            eprintln!("hotspots: warning: failed to load ranker.json: {e}");
-            return None;
-        }
-    };
-    for func in &mut snapshot.functions {
-        func.activity_risk = Some(hotspots_core::trainer::score(&model, func));
-    }
-    Some(model.model_class.clone())
-}
-
 /// Compute per-feature repo-wide percentile ranks and populate `explanation` on
-/// every CRITICAL/HIGH function. Called only when `--explain` and a ranker are active.
+/// every CRITICAL/HIGH function. Called only when `--explain` is set.
 fn populate_explanations(snapshot: &mut Snapshot) {
     use hotspots_core::phrases::{top_phrases, FeaturePercentiles};
     use hotspots_core::risk::RiskBand;
@@ -1626,7 +1566,6 @@ mod validate_analyze_flags_tests {
             show_config: false,
             validate_config: false,
             help_agent: None,
-            no_hints: false,
             no_gitignore: false,
             verbose: false,
         }

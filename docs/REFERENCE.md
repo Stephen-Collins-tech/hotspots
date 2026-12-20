@@ -25,15 +25,14 @@ used to be `--mode snapshot` (the only mode that survived #375's removal of `--m
 | `--output PATH` | `.hotspots/report.html` | Output file (HTML/SARIF) |
 | `--html-output PATH` | — | Also write the HTML report from the same analysis (with a non-html `--format`). Saves running a second full analysis when you want JSON and HTML for one commit; on large repos that second pass is roughly as costly as the first |
 | `--source-url URL` | — | URL of the written analysis post to link from the HTML report (HTML format only) |
-| `--explain` | off | Per-function risk breakdown + phrase-table explanations for CRITICAL/HIGH when a trained ranker is active (text format only) |
+| `--explain` | off | Per-function risk breakdown + phrase-table explanations for CRITICAL/HIGH functions (text format only) |
 | `--level` | — | `file` aggregate view: files ordered by their highest function `activity_risk`, or by `file_risk_score` when there is no change history (text format only) |
 | `--force` | off | Overwrite existing snapshot |
 | `--no-persist` | off | Skip writing snapshot to disk (persisted by default) |
 | `--all-functions` | off | Output flat array instead of triage buckets (JSON format only) |
 | `--axes` | off | Print three independent ranked sections — Risk, Coupling, Ownership — instead of a single merged list. Files may appear in more than one section; overlap is not deduplicated. `--top` controls section size |
 | `--rank <axis>` | none | Print a single ranked list for one axis. Only `exposure` is accepted: a score from each file's touch count, days since last change, and LOC, using fixed constants (no per-repo statistics) — the same score the default view now ranks by, so this flag is only useful when you want the single-list shape without `--axes`'s three sections. Mutually exclusive with `--axes`. `--top` controls list size. JSON output uses a `rank` key |
-| `--cold-start` | off | Gini/label-density-gated ranking with no trained ranker required — see [Cold-Start Ranking](#cold-start-ranking) |
-| `--no-hints` | off | Suppress informational stderr hints (e.g. the train-eligibility hint below) |
+| `--cold-start` | off | Gini/label-density-gated ranking for repos with too little history for the default activity signal — see [Cold-Start Ranking](#cold-start-ranking) |
 | `--no-gitignore` | off | Don't add `.hotspots/` to `.gitignore` (hotspots does this once, on first write, and prints a one-line stderr notice when it does). Falls back to a local-only entry in `.git/info/exclude` instead, so `.hotspots/` still doesn't show up as untracked. Same effect as the config file's `"gitignore": false` |
 | `--verbose` | off | Print one line per skipped file (generated code, oversized, vendored, parser panic, etc.) instead of a single collapsed summary line |
 
@@ -142,67 +141,6 @@ score change (e.g. "driven mainly by +4 cyclomatic complexity and +2 nesting dep
 directly from the before/after delta — unlike snapshot mode's `--explain`, this needs no
 repo-wide percentile computation, so it works without a full-repo pass.
 
-### `hotspots train [PATH]`
-
-Fit a ranker from fix-commit history. Model saved to `.hotspots/ranker.json` and auto-loaded by `hotspots analyze`.
-
-Before fitting a RandomForest, `hotspots train` runs a pre-flight comparison (the **regime
-screener**) between Ridge regression and a depth-2 RandomForest. If Ridge already
-matches the forest's ranking quality (`Δρ < 0.03`), it fits Ridge instead and skips
-RandomForest training — faster, and no less accurate on repos where the signal is
-linear. See [`docs/USAGE.md`](USAGE.md#ridge-vs-randomforest-automatic-model-class-selection)
-for the full verdict table. This selection is automatic; there is no flag to force one
-model class over the other.
-
-Before training, the command always runs the pre-flight screen (there is no `--screen` flag
-to gate it — it aborts with `SKIP_FT` when the mean hotspots score is too flat to be worth
-training on), then prints an estimate and (for repos with > 1,000 functions) prompts for
-confirmation:
-
-```
-hotspots train: 12914 functions · 200 trees · 365 days of git history (file-level labels) · estimated ~4m 30s
-Proceed? [y/N]
-  [10/200]  ~4m 5s remaining
-  [100/200]  ~2m 1s remaining
-  [200/200]
-Model class: RandomForest (regime=STRONG, Δρ=+0.14)
-Trained: 200 trees × depth 6 | 12914 samples | elapsed 4m 25s
-```
-
-When the screener selects Ridge, RandomForest training is skipped:
-
-```
-Model class: Ridge (regime=LINEAR, Δρ=+0.03) — RandomForest training skipped
-Trained: 0 trees × depth 0 | 874 samples | elapsed 2s
-```
-
-Training always ends with a Precision@K report (there is no `--eval` flag to gate it either).
-
-| Flag | Default | Description |
-|---|---|---|
-| `--blame` | off | Blame-based function-level labels (slower, more precise) |
-| `--label-window DAYS` | `365` | Days of history to scan |
-| `--label-before DATE` | — | Upper bound for the label window (ISO date, e.g. `2025-01-01`). Only fix commits before this date are used as training labels — useful for matching a specific benchmark label window exactly |
-| `--output PATH` | `.hotspots/ranker.json` | Model output path |
-| `--yes` / `-y` | off | Skip confirmation prompt (CI / non-interactive) |
-
-There is no `--n-estimators`/`--max-depth` (tree count and depth use `TrainConfig`'s fixed
-defaults — 200 trees, depth 6 — ignored if the screener selects Ridge anyway) and no
-`--quiet` (per-tree progress lines are shown when stderr is a terminal and suppressed
-otherwise, the same convention `analyze` already uses for its own progress output).
-
-Requires: ≥ 50 functions in snapshot, ≥ 5 positive and ≥ 10 negative labels. Fix keywords: `fix:`, `bug`, `patch`, `hotfix`, `regression`, `defect`.
-
-The trained model (`model_version 6`) uses 9 features: `lrs`, `cc`, `nd`, `loc`, `fo`, `fan_in`, `total_churn`, `authors_90d`, `directed_coupling`. (`convention_bug_fix_count` was removed in `model_version 6` — in our testing it ratchets the trained ranker monotonically, never improving once a function is flagged.) Models trained with an older version are rejected on load with a retrain message. In later testing, trained models, per-repo or shared, ranked no better than file size while costing more lines read, so treat `train` as experimental.
-
-`hotspots analyze` prints which model class the loaded ranker uses:
-
-```
-hotspots: using trained ranker (model class: Ridge)
-```
-
-Once a model is trained, `hotspots analyze . --explain` adds a `✦` phrase line below each CRITICAL/HIGH function — e.g. `✦ Churns heavily and is load-bearing.` — derived from which features rank in the top 20th percentile for that repo. No `✦` lines appear without a trained ranker.
-
 **Score saturation.** `analyze` and `diff` text output add a note after the
 CRITICAL section when 5 or more functions in that tier have LRS scores
 within 1.0 of each other: the ranking order among them is a coarse
@@ -211,9 +149,9 @@ or JSON output.
 
 ### Cold-Start Ranking
 
-`hotspots analyze <PATH> --cold-start` produces a ranking without a trained ranker and
-without the label thresholds `hotspots train` requires (≥ 50 functions, ≥ 5 positive / ≥
-10 negative labels). It skips the trained-ranker lookup and snapshot pipeline entirely —
+`hotspots analyze <PATH> --cold-start` produces a ranking with no fix-commit label data
+required at all — for a repo too new to hotspots, or with too little history, for the
+default activity signal to be reliable. It skips the default snapshot pipeline entirely —
 mutually exclusive with `--axes` and with every other absorbed-subcommand flag
 (`--prune`, `--show-config`/`--validate-config`, `--help-agent`, the ownership-risk flags).
 
@@ -346,7 +284,7 @@ hotspots analyze --help-agent=diff        # scoped to diff
 ```
 
 Prints a dense, machine-readable contract for a coding agent driving this CLI: an execution
-contract (always `--format json`, no interactive prompts except `train`'s), a command/schema
+contract (always `--format json`, no interactive prompts), a command/schema
 map (flag names and JSON shape), exit-code semantics, and guardrails against common mistakes.
 Plain text to stdout — this flag's own output is the documentation, not data meant to be
 parsed. No `--format` flag.
@@ -1019,6 +957,6 @@ analyzed for complexity.
 
 ## Scoring Changelog
 
-All changes to formulas, weights, thresholds, or ranking rules are tracked in git commit history. The LRS formula and default weights have been stable since v1.0. The trained ranker feature was introduced in a later release; the current model is `model_version 6` (9 features). Check `CHANGELOG.md` for version-specific details.
+All changes to formulas, weights, thresholds, or ranking rules are tracked in git commit history. The LRS formula and default weights have been stable since v1.0. A trained-ranker feature (`hotspots train`) shipped for several major versions and was removed: no trained model, per-repo or shared, reliably ranked better than file size, so it was dropped rather than kept as unproductive surface area. Check `CHANGELOG.md` for version-specific details.
 
 - The `authors_90d` and `directed_coupling` `--explain` phrases were reworded from directive to descriptive language (e.g. "no clear owner" → "no single frequent owner in recent history") after four independent tests found no outcome benefit from acting on the ownership/coupling diagnosis.

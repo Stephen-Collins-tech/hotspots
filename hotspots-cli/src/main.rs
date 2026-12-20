@@ -88,9 +88,8 @@ enum Commands {
         html_output: Option<PathBuf>,
 
         /// Rank using a Gini-gated cold-start strategy (formula / IsolationForest
-        /// anomaly / uniform prior) instead of a trained ranker. For repos with no
-        /// fix-commit label history yet. Reads no label data. Explicit opt-in only —
-        /// not an automatic fallback when `hotspots train` fails its label threshold.
+        /// anomaly / uniform prior) instead of the default ranking. For repos with
+        /// no fix-commit label history yet. Reads no label data. Explicit opt-in only.
         #[arg(long)]
         cold_start: bool,
 
@@ -162,10 +161,6 @@ enum Commands {
         #[arg(long, value_name = "SUBCOMMAND", num_args = 0..=1, default_missing_value = "all")]
         help_agent: Option<AgentAction>,
 
-        /// Suppress informational hints (e.g. the train-eligibility hint) printed to stderr
-        #[arg(long)]
-        no_hints: bool,
-
         /// Don't add `.hotspots/` to the repo's `.gitignore` (printed as a notice to
         /// stderr when it happens by default). Falls back to a local-only entry in
         /// `.git/info/exclude` instead, so `.hotspots/` still doesn't show up as
@@ -230,38 +225,6 @@ enum Commands {
         #[arg(long)]
         verbose: bool,
     },
-    /// Train a local RandomForest ranker from fix-commit history
-    Train {
-        /// Path to repository root
-        #[arg(default_value = ".")]
-        path: PathBuf,
-
-        /// Output path for the trained model (JSON)
-        #[arg(long, default_value = ".hotspots/ranker.json")]
-        output: PathBuf,
-
-        /// Days of git history to scan for fix-commit labels
-        #[arg(long, default_value = "365")]
-        label_window: u32,
-
-        /// Upper bound for the label window (ISO date, e.g. "2025-01-01").
-        /// When set, only fix commits before this date are used as training labels.
-        /// Useful for matching a specific benchmark label window exactly.
-        #[arg(long)]
-        label_before: Option<String>,
-
-        /// Use blame-based function-level labelling instead of file-level labelling.
-        /// More precise labels (only the function that owned the changed lines is
-        /// marked positive) but slower on repos with many fix commits.
-        #[arg(long, default_value = "false")]
-        blame: bool,
-
-        /// Skip the confirmation prompt before training (non-interactive / CI use).
-        /// Only has an effect when the repo has more than 1000 functions —
-        /// that's the only case a confirmation prompt is shown at all.
-        #[arg(long, short = 'y', default_value = "false")]
-        yes: bool,
-    },
 }
 
 #[derive(Clone, Copy, clap::ValueEnum)]
@@ -314,7 +277,6 @@ fn main() -> anyhow::Result<()> {
             show_config,
             validate_config,
             help_agent,
-            no_hints,
             no_gitignore,
             verbose,
         } => cmd::analyze::handle_analyze(AnalyzeArgs {
@@ -346,7 +308,6 @@ fn main() -> anyhow::Result<()> {
             show_config,
             validate_config,
             help_agent,
-            no_hints,
             no_gitignore,
             verbose,
         })?,
@@ -385,21 +346,6 @@ fn main() -> anyhow::Result<()> {
                 std::process::exit(exit_codes::DIFF_TOOL_ERROR);
             }
         }
-        Commands::Train {
-            path,
-            output,
-            label_window,
-            label_before,
-            blame,
-            yes,
-        } => cmd::train::handle_train(cmd::train::TrainArgs {
-            path,
-            output,
-            label_window_days: label_window,
-            label_before,
-            blame_labels: blame,
-            yes,
-        })?,
     }
 
     cmd::telemetry::after_command(command_name);
@@ -411,7 +357,6 @@ fn command_name(command: &Commands) -> &'static str {
     match command {
         Commands::Analyze { .. } => "analyze",
         Commands::Diff { .. } => "diff",
-        Commands::Train { .. } => "train",
     }
 }
 
@@ -419,28 +364,6 @@ fn command_name(command: &Commands) -> &'static str {
 mod help_text_tests {
     use super::Cli;
     use clap::CommandFactory;
-
-    /// Regression test for #229: `train -y/--yes` only has an effect above
-    /// 1000 functions; that threshold must be disclosed in --help, not just
-    /// discoverable by reading source.
-    #[test]
-    fn train_yes_help_discloses_threshold() {
-        let cmd = Cli::command();
-        let train = cmd
-            .get_subcommands()
-            .find(|c| c.get_name() == "train")
-            .expect("train subcommand must exist");
-        let yes_help = train
-            .get_arguments()
-            .find(|a| a.get_id() == "yes")
-            .and_then(|a| a.get_help())
-            .map(|h| h.to_string())
-            .unwrap_or_default();
-        assert!(
-            yes_help.contains("1000"),
-            "train --yes help should disclose the 1000-function threshold, got: {yes_help:?}"
-        );
-    }
 
     /// Regression test for #226, moved to `analyze --older-than` now that
     /// `prune` is a flag on `analyze` rather than its own subcommand:

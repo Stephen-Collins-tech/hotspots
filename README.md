@@ -76,9 +76,6 @@ hotspots analyze src/ --format html
 # JSON for tooling/AI
 hotspots analyze src/ --format json
 
-# Train a repo-specific ranker from your bug history (always runs its own P@K eval)
-hotspots train . --blame
-
 # Driving this CLI from a coding agent? Start here
 hotspots analyze --help-agent
 ```
@@ -173,12 +170,6 @@ Exit code 1 on blocking violations, 0 on warnings only.
 function legacyBillingLogic() { ... }
 ```
 
-**Trained ranker** — fit a RandomForest from your repo's bug-fix history (training always
-checks P@K vs. base rate before saving the model):
-```bash
-hotspots train . --blame
-```
-
 **Output formats** — `text` (terminal), `json` (machine), `html` (interactive), `sarif` (GitHub Code Scanning).
 
 **Configuration** — `.hotspotsrc.json` in project root (auto-discovered):
@@ -196,7 +187,7 @@ hotspots train . --blame
 ## Documentation
 
 - [docs/COMMANDS.md](docs/COMMANDS.md) — every command: why it exists, when to use it, how to read its output
-- [docs/USAGE.md](docs/USAGE.md) — workflows, CI setup, output formats, policy engine, suppression, training, snapshot management
+- [docs/USAGE.md](docs/USAGE.md) — workflows, CI setup, output formats, policy engine, suppression, snapshot management
 - [docs/REFERENCE.md](docs/REFERENCE.md) — complete CLI reference, all flags, config options, JSON schema, metrics formula
 - [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md) — system design, analysis pipeline, invariants, design decisions
 - [docs/CONTRIBUTING.md](docs/CONTRIBUTING.md) — dev setup, adding languages, release process

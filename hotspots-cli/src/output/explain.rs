@@ -191,7 +191,7 @@ pub(crate) fn print_explain_output(
     }
 
     if !funcs.iter().any(|f| f.explanation.is_some()) {
-        println!("No risk explanations: they need a trained ranker (run `hotspots train .`)");
+        println!("No risk explanations: no function reached the CRITICAL/HIGH band that qualifies for one.");
     }
 
     Ok(())
