@@ -137,17 +137,15 @@ cutoffs.
 ignored, and `validate()` rejects things like all-zero LRS weights or
 unordered thresholds that would collapse or corrupt scoring.
 
-**Schema and model versioning catch stale-data misinterpretation.**
-`SNAPSHOT_SCHEMA_VERSION` and `DELTA_SCHEMA_VERSION` are checked on load, and
-the trained ranker's `RankerModel.model_version` rejects models trained on
-an older feature set rather than silently scoring with mismatched features.
+**Schema versioning catches stale-data misinterpretation.**
+`SNAPSHOT_SCHEMA_VERSION` and `DELTA_SCHEMA_VERSION` are checked on load,
+rather than silently scoring with mismatched fields.
 
-**Randomness is seeded everywhere it appears.** Isolation Forest anomaly
-scoring and the RandomForest trainer both take an explicit `seed: u64`
-(`isolation_forest.rs`, `trainer.rs`), with the cold-start path using a fixed
-seed (`COLD_START_SEED = 42`). Given the same input rows, forest structure
-and scores are reproducible run-to-run, and trained models are persisted to
-JSON rather than retrained on every invocation.
+**Randomness is seeded everywhere it appears.** The Isolation Forest anomaly
+scorer used by `--cold-start`'s Anomaly route (`isolation_forest.rs`) takes an
+explicit `seed: u64`, with the cold-start path using a fixed seed
+(`COLD_START_SEED = 42`). Given the same input rows, forest structure and
+scores are reproducible run-to-run.
 
 **Delta/trend computation is order-independent by construction.** Functions
 are matched by a stable `function_id` rather than file/line position, so
@@ -176,14 +174,12 @@ a first-class signal, not an afterthought.
 (`scoring.rs`) was validated, found to be a monotonic non-decaying ratchet —
 a historical activity spike would keep a function looking "Critical"
 forever — and removed from the live composite score, with the field kept
-as a documented no-op for output-schema compatibility. Similarly,
-`trainer.rs` documents features deliberately excluded from training
-(`touch_count`, `days_since_last_change`, `activity_risk`,
-`convention_bug_fix_rate`) because of temporal leakage that would make the
-ranker unstable or circular. `convention_bug_fix_count` (the raw, non-rate
-count) was also removed from the trained feature set entirely in
-`model_version 6` — our evaluation found it ratchets monotonically in both model classes,
-the same failure mode already fixed for `burst_score` in the live score.
+as a documented no-op for output-schema compatibility. The trained-ranker
+feature set (`trainer.rs`'s now-removed `hotspots train`) deliberately
+excluded `touch_count`, `days_since_last_change`, `activity_risk`, and
+`convention_bug_fix_rate`/`convention_bug_fix_count` for the same reason —
+temporal leakage and monotonic ratcheting — before the whole trained-ranker
+feature was retired as not beating file size on ranking quality.
 
 ### B. Where predictability is weaker than it looks
 
@@ -207,10 +203,6 @@ the same failure mode already fixed for `burst_score` in the live score.
   computed over a rolling fix-commit window with no smoothing, so a
   CI-facing Pass/Suppressed recommendation could oscillate week to week for
   repos with sparse or bursty fix-commit history.
-- **No determinism test for the trainer.** Unit tests fix RNG seeds, but
-  there's no test equivalent to the analysis determinism tests that asserts
-  `hotspots train`/`cold_start_rank`, run twice on identical input, produce
-  a byte-identical model.
 - **Rename-hint matching is a first-match heuristic**, not a stable
   tie-break — correct today, but fragile if candidate ordering ever changes
   incidentally as a side effect of an unrelated refactor.
@@ -226,15 +218,13 @@ the same failure mode already fixed for `burst_score` in the live score.
 3. Add a configurable dead zone/hysteresis band around the cold-start
    Gini-routing thresholds, mirroring the watch/attention bands
    `policy.rs` already uses elsewhere for boundary flicker.
-4. Add determinism tests for `hotspots train`/`cold_start_rank` analogous to
-   the existing analysis determinism tests.
-5. Document, and consider visually separating in output, which fields are
+4. Document, and consider visually separating in output, which fields are
    population-relative (tier) versus absolute (LRS,
    risk band) — so CI consumers can choose to key gates only on the stable
    subset.
-6. Smooth the suppression gate's verdict (e.g. require N consecutive
+5. Smooth the suppression gate's verdict (e.g. require N consecutive
    Suppressed readings, or a rolling average) instead of a single-window
    snapshot judgment.
-7. Extend the audit that removed `burst_score` to other cumulative,
+6. Extend the audit that removed `burst_score` to other cumulative,
    full-history features (e.g. `convention_bug_fix_count`) to check for the
    same one-way-ratchet risk.

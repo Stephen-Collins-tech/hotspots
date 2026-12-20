@@ -15,13 +15,11 @@ pub(crate) enum AgentAction {
 const EXECUTION_CONTRACT: &str = "\
 ## Execution Contract
 
-- The CLI has exactly three subcommands: `analyze`, `diff`, `train`. Everything else
+- The CLI has exactly two subcommands: `analyze`, `diff`. Everything else
   (ownership/ranked file lists, snapshot pruning, config inspection) is a flag on `analyze`, not
   its own subcommand.
 - Always pass `--format json`. Human-readable `text`/`html` output is for people, not parsers.
-- Neither `analyze` nor `diff` prompts interactively. The one exception in the whole CLI is
-  `hotspots train`: it shows a confirmation prompt on repos with more than 1000 functions. Pass
-  `--yes` to `train` when driving it non-interactively.
+- Neither `analyze` nor `diff` prompts interactively.
 - stdout carries the data (the JSON document). stderr carries diagnostics, progress lines, and
   warnings — never parse stderr for results, and don't treat its presence as failure.
 - Exit code is the pass/fail signal; always check it, don't infer success from stdout being
@@ -46,7 +44,6 @@ Flags (see docs/REFERENCE.md \"hotspots analyze <path>\" for the full table and 
   --no-persist        skip writing the snapshot to disk (persisted by default)
   --force / -f        overwrite an existing snapshot
   --cold-start        Gini-gated ranking strategy for repos with no fix-commit label history
-  --no-hints          Suppress informational stderr hints (e.g. the train-eligibility hint)
   --no-gitignore      Don't add .hotspots/ to .gitignore; use .git/info/exclude instead
   --verbose           print one line per skipped file instead of one collapsed summary line
 
@@ -130,10 +127,6 @@ const GUARDRAILS: &str = "\
 - `tier` in analyze's output is population-relative and can change run-to-run even when a
   function's own lrs/activity_risk/band are unchanged — don't key a CI gate on it; see
   docs/REFERENCE.md \"Field stability\".
-- `train`'s confirmation prompt only appears above 1000 functions; pass `--yes` for
-  non-interactive runs rather than assuming it never prompts. `train` always runs its pre-flight
-  screen and post-training P@K eval now — there is no `--screen`/`--eval` flag to gate them, and
-  no `--n-estimators`/`--max-depth`/`--quiet` either.
 ";
 
 fn print_analyze_contract() {

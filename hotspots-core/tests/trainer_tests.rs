@@ -1,9 +1,9 @@
 //! Integration tests for hotspots-core trainer.
 //!
 //! Tests that require a real git repository (collect_fix_files,
-//! collect_fix_functions, training guard, blame-based labelling).
+//! collect_fix_functions, cold-start low-label-density gate).
 //! Pure-unit tests (feature names, hunk parsing, nearest_function_above,
-//! model versioning) live in trainer.rs itself.
+//! gini coefficient) live in trainer.rs itself.
 
 use hotspots_core::language::Language;
 use hotspots_core::report::MetricsReport;
@@ -12,8 +12,8 @@ use hotspots_core::snapshot::{
     AnalysisInfo, CallGraphMetrics, ChurnMetrics, CommitInfo, FunctionSnapshot, Snapshot,
 };
 use hotspots_core::trainer::{
-    check_train_eligibility_cached, cold_start_rank, collect_fix_files, collect_fix_functions,
-    extract_features, train, ColdStartRoute, TrainConfig, FEATURE_NAMES,
+    cold_start_rank, collect_fix_files, collect_fix_functions, extract_features, ColdStartRoute,
+    TrainConfig, FEATURE_NAMES,
 };
 use std::path::Path;
 use std::process::Command;
@@ -283,213 +283,6 @@ fn collect_fix_functions_ignores_non_fix_commits() {
     assert!(labelled.is_empty());
 }
 
-// ── End-to-end model quality ──────────────────────────────────────────────────
-
-/// Verify that a trained model assigns higher scores to functions labelled as
-/// buggy than to clean functions.
-///
-/// Setup:
-/// - 3 Python files, 20 functions each = 60 total (passes 50-func guard)
-/// - "buggy.py" functions have cc=10 (high complexity)
-/// - "clean_a.py" and "clean_b.py" functions have cc=2
-/// - Initial commits create all 3 files, then fix commits modify "buggy.py"
-///   multiple times — labelling its functions as positive
-/// - After training, buggy.py functions should score higher on average
-///
-/// This is a weak statistical test (not per-function), but with cc=10 vs cc=2
-/// and 20 positives vs 40 negatives the RandomForest reliably finds the signal.
-#[test]
-fn trained_model_ranks_buggy_functions_above_clean() {
-    let dir = init_repo();
-    let p = dir.path();
-
-    // Generate a Python file with `n` stub functions, each occupying 3 lines.
-    fn make_py_file(n: usize) -> String {
-        (0..n)
-            .map(|i| format!("def func_{i}():\n    x = {i}\n    return x\n\n"))
-            .collect()
-    }
-
-    // Initial commits: create all three files
-    commit_file(p, "buggy.py", &make_py_file(20), "feat: add buggy module");
-    commit_file(
-        p,
-        "clean_a.py",
-        &make_py_file(20),
-        "feat: add clean_a module",
-    );
-    commit_file(
-        p,
-        "clean_b.py",
-        &make_py_file(20),
-        "feat: add clean_b module",
-    );
-
-    // Fix commits: modify buggy.py multiple times to build up fix-commit labels.
-    // Each commit changes the file slightly so it qualifies as a modification (M).
-    for i in 0..8 {
-        let content = format!("{}\n# fix iteration {i}", make_py_file(20));
-        commit_file(
-            p,
-            "buggy.py",
-            &content,
-            &format!("fix: patch issue #{i} in buggy"),
-        );
-    }
-
-    // Build snapshot: buggy.py functions get cc=10, clean files get cc=2.
-    let mut functions = Vec::new();
-    for i in 0u32..20 {
-        let mut f = make_func("buggy.py", &format!("buggy_func_{i}"), i * 4 + 1);
-        f.metrics.cc = 10;
-        f.lrs = 5.0;
-        functions.push(f);
-    }
-    for i in 0u32..20 {
-        functions.push(make_func(
-            "clean_a.py",
-            &format!("clean_a_func_{i}"),
-            i * 4 + 1,
-        ));
-    }
-    for i in 0u32..20 {
-        functions.push(make_func(
-            "clean_b.py",
-            &format!("clean_b_func_{i}"),
-            i * 4 + 1,
-        ));
-    }
-    let snapshot = make_snapshot(functions);
-
-    let cfg = TrainConfig {
-        n_estimators: 50,
-        ..Default::default()
-    };
-    let model = train(&snapshot, p, &cfg, None)
-        .expect("train")
-        .expect("model should be returned — enough training signal");
-
-    assert_eq!(model.model_version, 6);
-
-    // Score all functions
-    let scores: Vec<(String, f64)> = snapshot
-        .functions
-        .iter()
-        .map(|f| (f.file.clone(), hotspots_core::trainer::score(&model, f)))
-        .collect();
-
-    let buggy_mean: f64 = {
-        let v: Vec<f64> = scores
-            .iter()
-            .filter(|(file, _)| file == "buggy.py")
-            .map(|(_, s)| *s)
-            .collect();
-        v.iter().sum::<f64>() / v.len() as f64
-    };
-    let clean_mean: f64 = {
-        let v: Vec<f64> = scores
-            .iter()
-            .filter(|(file, _)| file != "buggy.py")
-            .map(|(_, s)| *s)
-            .collect();
-        v.iter().sum::<f64>() / v.len() as f64
-    };
-
-    assert!(
-        buggy_mean > clean_mean,
-        "buggy functions (mean={buggy_mean:.3}) should score higher than clean (mean={clean_mean:.3})"
-    );
-}
-
-// ── Training guard ────────────────────────────────────────────────────────────
-
-#[test]
-fn train_returns_none_below_threshold() {
-    let dir = init_repo();
-    let p = dir.path();
-    commit_file(p, "a.py", "def foo(): pass", "fix: something");
-
-    // Only 3 functions — well below the 50-function minimum
-    let snapshot = make_snapshot(vec![
-        make_func("a.py", "foo", 1),
-        make_func("a.py", "bar", 5),
-        make_func("a.py", "baz", 9),
-    ]);
-
-    let result = train(&snapshot, p, &TrainConfig::default(), None).expect("train");
-    assert!(result.is_none(), "too few functions → None");
-}
-
-// ── check_train_eligibility_cached ────────────────────────────────────────
-
-fn make_eligible_functions() -> Vec<FunctionSnapshot> {
-    // 5 functions in a fixed file (positive labels) + 45 in an untouched file
-    // (negative labels) — clears the 50/5/10 thresholds with room to spare.
-    let mut functions = Vec::new();
-    for i in 0..5 {
-        functions.push(make_func("a.py", &format!("f{i}"), i as u32 + 1));
-    }
-    for i in 0..45 {
-        functions.push(make_func("b.py", &format!("g{i}"), i as u32 + 1));
-    }
-    functions
-}
-
-#[test]
-fn check_train_eligibility_cached_false_below_function_threshold() {
-    let dir = init_repo();
-    let p = dir.path();
-    commit_file(p, "a.py", "def foo(): pass", "fix: something");
-
-    let snapshot = make_snapshot(vec![make_func("a.py", "foo", 1)]);
-    assert!(!check_train_eligibility_cached(&snapshot, p, 365));
-}
-
-#[test]
-fn check_train_eligibility_cached_false_without_fix_commits() {
-    let dir = init_repo();
-    let p = dir.path();
-    commit_file(p, "a.py", "def foo(): pass", "chore: initial commit");
-
-    let snapshot = make_snapshot(make_eligible_functions());
-    assert!(!check_train_eligibility_cached(&snapshot, p, 365));
-}
-
-#[test]
-fn check_train_eligibility_cached_true_when_thresholds_clear() {
-    let dir = init_repo();
-    let p = dir.path();
-    // Add, then modify — --diff-filter=M (in collect_fix_files) excludes the
-    // initial Add, so the fix label needs a separate modifying commit.
-    commit_file(p, "a.py", "def foo(): pass", "initial: add a.py");
-    commit_file(p, "a.py", "def foo(): return 1", "fix: something");
-
-    let snapshot = make_snapshot(make_eligible_functions());
-    assert!(check_train_eligibility_cached(&snapshot, p, 365));
-}
-
-#[test]
-fn check_train_eligibility_cached_reads_existing_cache_at_same_head() {
-    let dir = init_repo();
-    let p = dir.path();
-    commit_file(p, "a.py", "def foo(): pass", "fix: something");
-
-    // Real computation at this HEAD would be `true` (same setup as the test
-    // above) — pre-seed the cache with `false` to prove a cache hit at the
-    // current HEAD is trusted over recomputing.
-    let head_sha = git_cmd(p, &["rev-parse", "HEAD"]);
-    let cache_dir = p.join(".hotspots");
-    std::fs::create_dir_all(&cache_dir).unwrap();
-    std::fs::write(
-        cache_dir.join("train_hint_cache.json"),
-        format!(r#"{{"head_sha":"{head_sha}","eligible":false}}"#),
-    )
-    .unwrap();
-
-    let snapshot = make_snapshot(make_eligible_functions());
-    assert!(!check_train_eligibility_cached(&snapshot, p, 365));
-}
-
 // ── low-label-density cold-start gate ─────────────────────────────────────
 
 /// One function block per index: `def func_{i}():\n    x = {i}\n    return x\n`,
@@ -639,89 +432,6 @@ fn cold_start_lowlabel_gate_uses_function_level_not_file_level_labels() {
 }
 
 // ── Determinism ────────────────────────────────────────────────────────────────
-
-/// `hotspots train`, run twice on identical snapshot + git-history input, must
-/// produce byte-for-byte identical `RankerModel` JSON. Mirrors the analysis
-/// determinism test pattern (e.g. `test_golden_determinism` in golden_tests.rs):
-/// run twice, serialize, assert the JSON strings are equal.
-#[test]
-fn train_is_deterministic_across_runs() {
-    let dir = init_repo();
-    let p = dir.path();
-
-    fn make_py_file(n: usize) -> String {
-        (0..n)
-            .map(|i| format!("def func_{i}():\n    x = {i}\n    return x\n\n"))
-            .collect()
-    }
-
-    commit_file(p, "buggy.py", &make_py_file(20), "feat: add buggy module");
-    commit_file(
-        p,
-        "clean_a.py",
-        &make_py_file(20),
-        "feat: add clean_a module",
-    );
-    commit_file(
-        p,
-        "clean_b.py",
-        &make_py_file(20),
-        "feat: add clean_b module",
-    );
-
-    for i in 0..8 {
-        let content = format!("{}\n# fix iteration {i}", make_py_file(20));
-        commit_file(
-            p,
-            "buggy.py",
-            &content,
-            &format!("fix: patch issue #{i} in buggy"),
-        );
-    }
-
-    let mut functions = Vec::new();
-    for i in 0u32..20 {
-        let mut f = make_func("buggy.py", &format!("buggy_func_{i}"), i * 4 + 1);
-        f.metrics.cc = 10;
-        f.lrs = 5.0;
-        functions.push(f);
-    }
-    for i in 0u32..20 {
-        functions.push(make_func(
-            "clean_a.py",
-            &format!("clean_a_func_{i}"),
-            i * 4 + 1,
-        ));
-    }
-    for i in 0u32..20 {
-        functions.push(make_func(
-            "clean_b.py",
-            &format!("clean_b_func_{i}"),
-            i * 4 + 1,
-        ));
-    }
-    let snapshot = make_snapshot(functions);
-
-    let cfg = TrainConfig {
-        n_estimators: 50,
-        ..Default::default()
-    };
-
-    let model1 = train(&snapshot, p, &cfg, None)
-        .expect("train")
-        .expect("model should be returned — enough training signal");
-    let model2 = train(&snapshot, p, &cfg, None)
-        .expect("train")
-        .expect("model should be returned — enough training signal");
-
-    let json1 = serde_json::to_string_pretty(&model1).expect("serialize model1");
-    let json2 = serde_json::to_string_pretty(&model2).expect("serialize model2");
-
-    assert_eq!(
-        json1, json2,
-        "RankerModel JSON must be byte-for-byte identical across runs on identical input"
-    );
-}
 
 /// `cold_start_rank`, run twice on identical snapshot + git-history input, must
 /// produce an identical route and ranking order/scores.

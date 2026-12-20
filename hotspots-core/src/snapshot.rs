@@ -252,8 +252,7 @@ pub struct FunctionSnapshot {
     #[serde(skip_serializing_if = "Option::is_none")]
     pub newcomer_rate: Option<f64>,
     /// Human-readable explanation phrase derived from feature percentiles within this repo.
-    /// Populated by the `--explain` path after the trained ranker is applied.
-    /// None unless `--explain` was passed and a trained ranker is present.
+    /// None unless `--explain` was passed.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub explanation: Option<String>,
 }
