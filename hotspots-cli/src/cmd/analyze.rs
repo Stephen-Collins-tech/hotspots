@@ -730,8 +730,9 @@ fn handle_snapshot_mode(
     let total_function_count = snapshot.functions.len();
 
     // Suppression gate: check if the activity ranker is working on this repo.
-    // Run on the full sorted snapshot (before top-N truncation) so calibration
-    // sees a representative top-50. The verdict is smoothed across runs
+    // Calibrates on a score-sorted copy of the full snapshot (before top-N
+    // truncation) so it sees a representative top-50. The verdict is smoothed
+    // across runs
     // (`.hotspots/gate_history.json`) so a single sparse/bursty 90-day window
     // can't flip the reported verdict — see `GateConfig::consecutive_suppressed`.
     // Inconclusive is silent — it fires on greenfield repos or non-conventional
@@ -798,7 +799,18 @@ fn log_ranker_applied(model_class: &hotspots_core::trainer::ModelClass) {
 }
 
 fn warn_if_gate_suppressed(repo_root: &Path, snapshot: &Snapshot, ranker_applied: bool) {
-    let gate_verdict = check_gate_smoothed(repo_root, &snapshot.functions, &GateConfig::default());
+    // check_gate requires its input sorted descending by score; snapshot.functions
+    // is still in function_id order at this point (apply_top_n's sort runs later),
+    // so sort a copy here rather than relying on the caller's ordering.
+    let mut sorted_functions = snapshot.functions.clone();
+    sorted_functions.sort_by(|a, b| {
+        let a_score = hotspots_core::ranking::exposure_score(a).unwrap_or(0.0);
+        let b_score = hotspots_core::ranking::exposure_score(b).unwrap_or(0.0);
+        b_score
+            .partial_cmp(&a_score)
+            .unwrap_or(std::cmp::Ordering::Equal)
+    });
+    let gate_verdict = check_gate_smoothed(repo_root, &sorted_functions, &GateConfig::default());
     let GateVerdict::Suppressed {
         p_at_10, threshold, ..
     } = &gate_verdict
