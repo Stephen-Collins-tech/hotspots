@@ -1,6 +1,6 @@
 # Quick Start
 
-Hotspots finds the **functions that are both complex and frequently changed** — the 20% of code causing 80% of bugs and slowdowns.
+Hotspots ranks code by **how often it changes, how recently it changed, and how big it is**, and reports each function's structural complexity.
 
 ## Install
 

@@ -12,9 +12,9 @@
 
 **Install:** `brew install Stephen-Collins-tech/tap/hotspots` &nbsp;|&nbsp; `npm install -g @stephencollinstech/hotspots` &nbsp;|&nbsp; `pip install hotspots-cli` &nbsp;|&nbsp; `cargo install hotspots-cli`
 
-**Find the code that's actually causing problems.**
+**Decide where to look first in a large codebase.**
 
-Your codebase has thousands of functions. Some are messy but never break. Others are complex AND change constantly — those are your **hotspots**, the 20% of code causing 80% of your bugs, incidents, and slowdowns.
+Your codebase has thousands of functions, and you can't review them all. Hotspots ranks code by how often it changes, how recently it changed, and how big it is, and reports each function's structural complexity so you can see what you're dealing with.
 
 ---
 
@@ -105,15 +105,17 @@ Every `analyze` run also combines LRS with the file's git history (churn, touch 
 Activity Risk = LRS/20.2 + churn + touch + recency      (each term scaled to 0–1)
 ```
 
-Activity Risk says where attention is likely needed next, not how good the code is. Editing a file raises it for every function in the file and it decays as the file goes quiet, so use the risk **band** (from LRS) to judge structure and Activity Risk to decide where to look first. See [Activity Risk](docs/REFERENCE.md#activity-risk-score-snapshot-mode) and [Activity tier](docs/REFERENCE.md#activity-tier).
+Activity Risk is reported for each function; the default lists are ordered by [exposure score](docs/REFERENCE.md#hotspots-analyze-path) (touch count, recency and size). Activity Risk is not a measure of how good the code is. Editing a file raises it for every function in the file and it decays as the file goes quiet, so use the risk **band** (from LRS) to judge structure and the ranked list to decide where to look first. See [Activity Risk](docs/REFERENCE.md#activity-risk-score-snapshot-mode) and [Activity tier](docs/REFERENCE.md#activity-tier).
 
 **Risk bands:** Low (< 3) · Moderate (3–6) · High (6–9) · Critical (≥ 9)
 
-These formulas aren't hand-tuned guesses — every weight, cutoff, and signal that made it into the
-CLI was validated (or rejected) against real repo history and ground-truth bug/fix data in the
-open [hotspots-public-research](https://github.com/Stephen-Collins-tech/hotspots-public-research)
-repo. See its [findings index](https://github.com/Stephen-Collins-tech/hotspots-public-research/blob/main/docs/findings/README.md)
-for the evidence behind each shipped feature, including the negative results that kept things out.
+**What the evidence supports.** In our evaluation on open-source repositories, files ranked by change
+frequency, recency and size were much more likely than chance to receive later fixes. Complexity added
+little to that ranking once size was accounted for, so read LRS and its bands as a description of
+structure, not a bug prediction. The LRS weights and the default CI regression threshold are design
+choices, not validated optimums. See the
+[hotspots-public-research findings index](https://github.com/Stephen-Collins-tech/hotspots-public-research/blob/main/docs/findings/README.md)
+for published results, including negative ones.
 
 ---
 
@@ -191,7 +193,7 @@ function legacyBillingLogic() { ... }
 - [docs/REFERENCE.md](docs/REFERENCE.md) — complete CLI reference, all flags, config options, JSON schema, metrics formula
 - [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md) — system design, analysis pipeline, invariants, design decisions
 - [docs/CONTRIBUTING.md](docs/CONTRIBUTING.md) — dev setup, adding languages, release process
-- [hotspots-public-research](https://github.com/Stephen-Collins-tech/hotspots-public-research) — the published evidence behind the scoring formulas: what was tested, what shipped, and what was rejected
+- [hotspots-public-research](https://github.com/Stephen-Collins-tech/hotspots-public-research) — published evaluation results: what was tested, what shipped, and what was rejected
 
 ---
 
