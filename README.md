@@ -12,6 +12,8 @@
 
 **Install:** `brew install Stephen-Collins-tech/tap/hotspots` &nbsp;|&nbsp; `npm install -g @stephencollinstech/hotspots` &nbsp;|&nbsp; `pip install hotspots-cli` &nbsp;|&nbsp; `cargo install hotspots-cli`
 
+> **v7 is coming and removes most commands.** It will only rank files. [See what changes, how to stay on v6, and tell me what you use](https://docs.hotspots.dev/v7).
+
 **Decide where to look first in a large codebase.**
 
 Your codebase has thousands of functions, and you can't review them all. Hotspots ranks code by how often it changes, how recently it changed, and how big it is, and reports each function's structural complexity so you can see what you're dealing with.

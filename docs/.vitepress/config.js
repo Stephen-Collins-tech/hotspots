@@ -44,6 +44,7 @@ export default defineConfig({
           { text: 'CLI & Config Reference', link: '/REFERENCE' },
           { text: 'Architecture', link: '/ARCHITECTURE' },
           { text: 'Score Stability & Predictability', link: '/RISK_STABILITY' },
+          { text: 'What Changes in v7', link: '/v7' },
           { text: 'Contributing', link: '/CONTRIBUTING' },
         ]
       },

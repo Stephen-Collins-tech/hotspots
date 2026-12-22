@@ -245,6 +245,7 @@ fn main() -> anyhow::Result<()> {
     let cli = Cli::parse();
 
     cmd::telemetry::maybe_print_first_run_notice();
+    cmd::v7_notice::maybe_print();
 
     let command_name = command_name(&cli.command);
 

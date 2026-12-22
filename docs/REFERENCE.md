@@ -368,6 +368,7 @@ hotspots --version
   benchmarking or very large repos (was `--skip-touch-metrics`)
 - `HOTSPOTS_SKIP_GATE` — set (to any value) to disable `analyze`'s suppression gate P@10
   check (was `--skip-gate`)
+- `HOTSPOTS_NO_V7_NOTICE=1` — hide the notice about [what changes in v7](v7.md)
 - `HOTSPOTS_TELEMETRY=on` — opt in to anonymous usage pings, off by default; see
   [Telemetry](TELEMETRY.md) (was `hotspots telemetry enable`/`disable`)
 
