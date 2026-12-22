@@ -7,6 +7,7 @@
 
 use crate::snapshot::FunctionSnapshot;
 use serde::Serialize;
+use std::collections::HashMap;
 
 /// A hotspot ranking axis.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -21,8 +22,8 @@ pub enum HotspotAxis {
     /// the 90-day newcomer window (`newcomer_rate == None`) are excluded.
     Ownership,
     /// Population-free exposure, ranked by `exposure_score` over a file's own
-    /// `touch_count`, `days_since_last_change`, and `metrics.loc`. Entries
-    /// missing any of the three are excluded.
+    /// `touch_count`, `days_since_last_change`, and total function LOC. Entries
+    /// missing touch or recency data are excluded.
     Exposure,
 }
 
@@ -37,10 +38,17 @@ const EXPOSURE_L0: f64 = 200.0;
 /// where `t` is touch count, `d` days since last change, and `l` LOC. Depends
 /// only on the entry's own fields (no per-repo statistics). Returns `None`
 /// when any input is unavailable.
+///
+/// Orders functions, so `l` is the function's own LOC: touch and recency are
+/// file-level, and a file-level `l` would tie every function in a file. File
+/// rankings (`rank_by_axis`) use the file's total function LOC instead.
 pub fn exposure_score(f: &FunctionSnapshot) -> Option<f64> {
+    exposure_with_loc(f, f.metrics.loc as f64)
+}
+
+fn exposure_with_loc(f: &FunctionSnapshot, l: f64) -> Option<f64> {
     let t = f.touch_count? as f64;
     let d = f.days_since_last_change? as f64;
-    let l = f.metrics.loc as f64;
     Some(t / (t + EXPOSURE_T0) + 1.0 / (1.0 + d / EXPOSURE_D0) + l / (l + EXPOSURE_L0))
 }
 
@@ -57,15 +65,17 @@ pub struct RankedFile {
 /// `HotspotAxis` docs). Coupling and Ownership scores are file-level
 /// (identical across every function in a file), so deduping is a no-op for
 /// them; Risk (`activity_risk`/`lrs`) varies per function, so the max score
-/// among a file's functions is used to represent the file.
+/// among a file's functions is used to represent the file. Exposure is scored
+/// on the file's size: the summed LOC of its functions, one per `function_id`.
 pub fn rank_by_axis(
     entries: &[FunctionSnapshot],
     axis: HotspotAxis,
     top_n: usize,
 ) -> Vec<RankedFile> {
-    let mut by_file: std::collections::HashMap<&str, f64> = std::collections::HashMap::new();
+    let file_loc = total_loc_by_file(entries);
+    let mut by_file: HashMap<&str, f64> = HashMap::new();
     for f in entries {
-        let Some(score) = axis_score(f, axis) else {
+        let Some(score) = axis_score(f, axis, &file_loc) else {
             continue;
         };
         by_file
@@ -91,12 +101,31 @@ pub fn rank_by_axis(
     scored
 }
 
-fn axis_score(f: &FunctionSnapshot, axis: HotspotAxis) -> Option<f64> {
+/// Summed function LOC per file. Anonymous functions in a file share a
+/// `function_id`; each ID counts once (last wins, as in stored snapshots) so
+/// nested callbacks don't inflate size.
+fn total_loc_by_file(entries: &[FunctionSnapshot]) -> HashMap<&str, f64> {
+    let by_id: HashMap<&str, &FunctionSnapshot> = entries
+        .iter()
+        .map(|f| (f.function_id.as_str(), f))
+        .collect();
+    let mut file_loc = HashMap::new();
+    for f in by_id.values() {
+        *file_loc.entry(f.file.as_str()).or_insert(0.0) += f.metrics.loc as f64;
+    }
+    file_loc
+}
+
+fn axis_score(
+    f: &FunctionSnapshot,
+    axis: HotspotAxis,
+    file_loc: &HashMap<&str, f64>,
+) -> Option<f64> {
     match axis {
         HotspotAxis::Risk => Some(f.activity_risk.unwrap_or(f.lrs)),
         HotspotAxis::Coupling => f.directed_coupling.filter(|&dc| dc != 0.0),
         HotspotAxis::Ownership => f.newcomer_rate,
-        HotspotAxis::Exposure => exposure_score(f),
+        HotspotAxis::Exposure => exposure_with_loc(f, *file_loc.get(f.file.as_str())?),
     }
 }
 
@@ -223,7 +252,32 @@ mod tests {
         let ranked = rank_by_axis(&entries, HotspotAxis::Exposure, 10);
         let files: Vec<&str> = ranked.iter().map(|r| r.file.as_str()).collect();
         assert_eq!(files, vec!["a.rs", "b.rs"]);
-        assert_eq!(ranked[0].score, exposure_score(&entries[1]).unwrap());
+        // a.rs's two entries share a function_id, so it is scored on 1 LOC
+        assert_eq!(
+            ranked[0].score,
+            exposure_with_loc(&entries[1], 1.0).unwrap()
+        );
+    }
+
+    #[test]
+    fn exposure_ranks_files_by_total_function_loc() {
+        // many.rs: 10 functions of 60 lines; single.rs: one of 200 lines.
+        let mut entries: Vec<FunctionSnapshot> = (0..10).map(|_| fixture("many.rs")).collect();
+        entries.push(fixture("single.rs"));
+        for (i, e) in entries.iter_mut().enumerate() {
+            e.function_id = format!("{}::f{i}", e.file);
+            e.touch_count = Some(3);
+            e.days_since_last_change = Some(90);
+            e.metrics.loc = 60;
+        }
+        entries[10].metrics.loc = 200;
+
+        let ranked = rank_by_axis(&entries, HotspotAxis::Exposure, 10);
+        assert_eq!(ranked[0].file, "many.rs");
+        // 3/6 + 1/2 + 600/800
+        assert!((ranked[0].score - 1.75).abs() < 1e-12);
+        // Function ordering still uses each function's own LOC.
+        assert!(exposure_score(&entries[10]) > exposure_score(&entries[0]));
     }
 
     #[test]
