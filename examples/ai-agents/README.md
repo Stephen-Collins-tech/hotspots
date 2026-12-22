@@ -1,10 +1,11 @@
-# Hotspots AI Agent Examples
+# Hotspots CLI Automation Examples
 
-Reference implementations demonstrating AI-assisted development workflows with Hotspots complexity analysis.
+Reference implementations showing how to script and integrate the Hotspots CLI, including
+from inside an AI coding agent's own tool-calling loop.
 
 ## Overview
 
-These examples show how to integrate Hotspots into AI workflows for:
+These examples show how to call Hotspots from automation scripts for:
 
 - **Automated refactoring** - Iteratively reduce complexity with AI assistance
 - **Pre-commit review** - Catch complexity violations before committing
