@@ -79,8 +79,11 @@ GitHub Action and the MCP server.
   function bodies, so scores differ slightly. The JSON format is new.
 - If you need the removed features, stay on v6: `npm install -g @stephencollinstech/hotspots@6`,
   `pip install 'hotspots-cli<7'` or `cargo install hotspots-cli --version '^6'`. It gets no new features.
-- The GitHub Action installs the latest CLI by default. Set its `version` input to a v6 release.
+- The install script and the GitHub Action use the latest version by default. To stay on v6, set
+  `HOTSPOTS_VERSION=v6.1.0` for the script or the `version: 6.1.0` input for the Action. Homebrew always
+  installs the latest version.
 - You can delete `.hotspots/` directories, `.hotspotsrc.json` and `hotspots-ignore` comments.
+- If you miss something, [open an issue](https://github.com/Stephen-Collins-tech/hotspots/issues/new).
 
 ## License
 
