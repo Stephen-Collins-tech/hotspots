@@ -31,7 +31,7 @@ used to be `--mode snapshot` (the only mode that survived #375's removal of `--m
 | `--no-persist` | off | Skip writing snapshot to disk (persisted by default) |
 | `--all-functions` | off | Output flat array instead of triage buckets (JSON format only) |
 | `--axes` | off | Print three independent ranked sections — Risk, Coupling, Ownership — instead of a single merged list. Files may appear in more than one section; overlap is not deduplicated. `--top` controls section size |
-| `--rank <axis>` | none | Print a single ranked list for one axis. Only `exposure` is accepted: a score from each file's touch count, days since last change, and LOC, using fixed constants (no per-repo statistics) — the same score the default view now ranks by, so this flag is only useful when you want the single-list shape without `--axes`'s three sections. Mutually exclusive with `--axes`. `--top` controls list size. JSON output uses a `rank` key |
+| `--rank <axis>` | none | Print a single ranked list for one axis. Only `exposure` is accepted: a score from each file's touch count, days since last change, and total function LOC, using fixed constants (no per-repo statistics). This is the file-level ranking. The default function lists use the same formula with each function's own LOC, so their order can differ; our evaluation covered the file-level ranking only. Mutually exclusive with `--axes`. `--top` controls list size. JSON output uses a `rank` key |
 | `--cold-start` | off | Gini/label-density-gated ranking for repos with too little history for the default activity signal — see [Cold-Start Ranking](#cold-start-ranking) |
 | `--no-gitignore` | off | Don't add `.hotspots/` to `.gitignore` (hotspots does this once, on first write, and prints a one-line stderr notice when it does). Falls back to a local-only entry in `.git/info/exclude` instead, so `.hotspots/` still doesn't show up as untracked. Same effect as the config file's `"gitignore": false` |
 | `--verbose` | off | Print one line per skipped file (generated code, oversized, vendored, parser panic, etc.) instead of a single collapsed summary line |
@@ -589,7 +589,7 @@ gate to the activity set did not improve how well it predicted where fixes land,
 why the tier is activity-only. See [why the quadrant was replaced](https://github.com/Stephen-Collins-tech/hotspots-public-research/blob/main/docs/findings/quadrant-replaced-by-activity-tier.md).
 
 **How to use it.** The triage view groups functions into `active` and `quiet`, each sorted
-by exposure score (touch count, recency, and size — see `--rank` above). Start with the top
+by exposure score (the file's touch count and recency, and the function's own size — see `--rank` above). Start with the top
 of `active`. A function in `quiet` with a high `band` is dormant structural risk: not urgent,
 but worth knowing about before the file becomes active. `--axes`'s separate `Risk` section
 still ranks by `activity_risk`/`lrs`, unchanged.
