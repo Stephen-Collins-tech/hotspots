@@ -2,12 +2,16 @@ name: CI
 
 on:
   push:
-    branches: [ main, develop ]
+    branches: [ main ]
     paths-ignore: [ CHANGELOG.md ]
   pull_request:
-    branches: [ main, develop ]
+    branches: [ main ]
     paths-ignore: [ CHANGELOG.md ]
 
+permissions:
+  contents: read
+
+# "Test Suite" and "Hotspots" are required checks on main; keep both names.
 jobs:
   test:
     name: Test Suite
@@ -15,235 +19,30 @@ jobs:
     if: github.actor != 'github-actions[bot]'
     steps:
       - uses: actions/checkout@v6
-
-      - name: Install Rust
-        uses: dtolnay/rust-toolchain@stable
+      - uses: dtolnay/rust-toolchain@stable
         with:
           components: rustfmt, clippy
+      - run: cargo fmt --all -- --check
+      - run: cargo clippy --all-targets --all-features -- -D warnings
+      - run: cargo test
 
-      - name: Cache cargo registry
-        uses: actions/cache@v4
-        with:
-          path: ~/.cargo/registry
-          key: ${{ runner.os }}-cargo-registry-${{ hashFiles('**/Cargo.lock') }}
-          restore-keys: ${{ runner.os }}-cargo-registry-
-
-      - name: Cache cargo index
-        uses: actions/cache@v4
-        with:
-          path: ~/.cargo/git
-          key: ${{ runner.os }}-cargo-index-${{ hashFiles('**/Cargo.lock') }}
-          restore-keys: ${{ runner.os }}-cargo-index-
-
-      - name: Cache cargo build
-        uses: actions/cache@v4
-        with:
-          path: target
-          key: ${{ runner.os }}-cargo-build-target-${{ github.sha }}
-          restore-keys: |
-            ${{ runner.os }}-cargo-build-target-
-
-      - name: Check formatting
-        run: cargo fmt --all -- --check
-
-      - name: Run clippy
-        run: cargo clippy --all-targets --all-features -- -D warnings
-
-      - name: Run tests
-        run: cargo test --verbose
-
-      - name: Run golden tests
-        run: cargo test --package hotspots-core --test golden_tests
-
-      - name: Restore cached release binary (by commit)
-        id: bin-cache
-        uses: actions/cache/restore@v4
-        with:
-          path: target/release/hotspots
-          key: ${{ runner.os }}-hotspots-bin-${{ github.sha }}
-
-      - name: Build release binary
-        if: steps.bin-cache.outputs.cache-hit != 'true'
-        run: cargo build --release
-
-      - name: Save release binary cache
-        if: steps.bin-cache.outputs.cache-hit != 'true'
-        uses: actions/cache/save@v4
-        continue-on-error: true
-        with:
-          path: target/release/hotspots
-          key: ${{ runner.os }}-hotspots-bin-${{ github.sha }}
-
-  integration-tests:
-    name: Integration Tests
-    runs-on: ubuntu-latest
-    needs: test
+  windows:
+    name: Windows Tests
+    runs-on: windows-latest
+    if: github.actor != 'github-actions[bot]'
     steps:
       - uses: actions/checkout@v6
-
-      - name: Restore cached release binary (by commit)
-        id: bin-cache
-        uses: actions/cache/restore@v4
-        with:
-          path: target/release/hotspots
-          key: ${{ runner.os }}-hotspots-bin-${{ github.sha }}
-
-      - name: Install Rust (cache miss only)
-        if: steps.bin-cache.outputs.cache-hit != 'true'
-        uses: dtolnay/rust-toolchain@stable
-
-      - name: Build binary (cache miss only)
-        if: steps.bin-cache.outputs.cache-hit != 'true'
-        run: cargo build --release
-      
-      - name: Install Python
-        uses: actions/setup-python@v5
-        with:
-          python-version: '3.12'
-      
-      - name: Cache pip
-        uses: actions/cache@v4
-        with:
-          path: ~/.cache/pip
-          key: ${{ runner.os }}-pip-${{ steps.setup-python.outputs.python-version }}
-          restore-keys: |
-            ${{ runner.os }}-pip-
-      
-      - name: Install pytest
-        run: python -m pip install --upgrade pip pytest
-
-      - name: Run integration suite
-        run: make test-comprehensive
-
-      - name: Upload test artifacts
-        if: always()
-        uses: actions/upload-artifact@v4
-        with:
-          name: test-results
-          path: test-repo-comprehensive/
-          retention-days: 7
-
-  mcp-server:
-    name: MCP Server Tests
-    runs-on: ubuntu-latest
-    needs: test
-    steps:
-      - uses: actions/checkout@v6
-
-      - name: Restore cached release binary (by commit)
-        id: bin-cache
-        uses: actions/cache/restore@v4
-        with:
-          path: target/release/hotspots
-          key: ${{ runner.os }}-hotspots-bin-${{ github.sha }}
-
-      - name: Install Rust (cache miss only)
-        if: steps.bin-cache.outputs.cache-hit != 'true'
-        uses: dtolnay/rust-toolchain@stable
-
-      - name: Build binary (cache miss only)
-        if: steps.bin-cache.outputs.cache-hit != 'true'
-        run: cargo build --release
-
-      - uses: actions/setup-node@v4
-        with:
-          node-version: '20'
-
-      - name: Test @hotspots/mcp-server against the built binary
-        working-directory: packages/mcp-server
-        env:
-          HOTSPOTS_PATH: ${{ github.workspace }}/target/release/hotspots
-        run: |
-          git config --global user.email ci@example.com
-          git config --global user.name CI
-          npm ci
-          npm run build
-          npm test
+      - uses: dtolnay/rust-toolchain@stable
+      - run: cargo test
 
   hotspots:
     name: Hotspots
     runs-on: ubuntu-latest
     needs: test
-    permissions:
-      contents: read
-      pull-requests: write
-
     steps:
-      - name: Checkout
-        uses: actions/checkout@v6
+      - uses: actions/checkout@v6
         with:
           fetch-depth: 0
-
-      - name: Restore cached binary
-        id: binary-cache
-        uses: actions/cache/restore@v4
-        with:
-          path: target/release/hotspots
-          key: ${{ runner.os }}-hotspots-bin-${{ github.sha }}
-
-      - name: Install Rust toolchain (cache miss only)
-        if: steps.binary-cache.outputs.cache-hit != 'true'
-        uses: dtolnay/rust-toolchain@stable
-
-      - name: Build hotspots binary (cache miss only)
-        if: steps.binary-cache.outputs.cache-hit != 'true'
-        run: cargo build --release --bin hotspots
-
-      - name: Save cached binary
-        if: steps.binary-cache.outputs.cache-hit != 'true'
-        uses: actions/cache/save@v4
-        continue-on-error: true
-        with:
-          path: target/release/hotspots
-          key: ${{ runner.os }}-hotspots-bin-${{ github.sha }}
-
-      # --- Push to main: create and cache snapshot ---
-
-      - name: Create snapshot
-        if: github.event_name == 'push'
-        run: ./target/release/hotspots analyze . --format json --force
-
-      - name: Cache snapshot
-        if: github.event_name == 'push'
-        uses: actions/cache/save@v4
-        with:
-          path: .hotspots/snapshots
-          key: hotspots-snapshot-${{ github.sha }}
-
-      # --- Pull request: diff vs base ---
-
-      - name: Restore base snapshot
-        if: github.event_name == 'pull_request'
-        id: base-snapshot
-        uses: actions/cache/restore@v4
-        with:
-          path: .hotspots/snapshots
-          key: hotspots-snapshot-${{ github.event.pull_request.base.sha }}
-
-      - name: Create HEAD snapshot
-        if: github.event_name == 'pull_request' && steps.base-snapshot.outputs.cache-hit == 'true'
-        run: ./target/release/hotspots analyze . --format json --force
-
-      - name: Generate HTML delta report
-        if: github.event_name == 'pull_request' && steps.base-snapshot.outputs.cache-hit == 'true'
-        run: |
-          ./target/release/hotspots diff \
-            ${{ github.event.pull_request.base.sha }} \
-            ${{ github.sha }} \
-            --format html --output .hotspots/delta-report.html --policy --auto-analyze
-
-      - name: Generate HTML snapshot report (cold cache fallback)
-        if: github.event_name == 'pull_request' && steps.base-snapshot.outputs.cache-hit != 'true'
-        run: |
-          ./target/release/hotspots analyze . --format html \
-            --output .hotspots/delta-report.html --force
-        continue-on-error: true
-
-      - name: Upload report
-        uses: actions/upload-artifact@v4
-        if: always() && github.event_name == 'pull_request'
-        with:
-          name: hotspots-report
-          path: .hotspots/delta-report.html
-          retention-days: 14
-          if-no-files-found: warn
+      - uses: dtolnay/rust-toolchain@stable
+      - name: Rank this repository
+        run: cargo run --release -- .

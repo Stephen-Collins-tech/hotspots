@@ -1,5 +1,5 @@
 [workspace]
-members = ["hotspots-core", "hotspots-cli"]
+members = ["hotspots-cli"]
 resolver = "2"
 
 [workspace.package]
@@ -10,12 +10,5 @@ authors = ["Stephen Collins"]
 license = "MIT"
 repository = "https://github.com/Stephen-Collins-tech/hotspots"
 homepage = "https://hotspots.dev"
-keywords = ["static-analysis", "complexity", "code-quality", "ai-generated-code", "code-review"]
-categories = ["development-tools"]
-
-[workspace.lints.clippy]
-# Enforce warnings as errors in workspace
-style = "warn"
-correctness = "warn"
-complexity = "warn"
-perf = "warn"
+keywords = ["git", "hotspots", "code-review", "churn", "cli"]
+categories = ["development-tools", "command-line-utilities"]

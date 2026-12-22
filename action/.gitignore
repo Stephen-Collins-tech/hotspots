@@ -1,7 +1,0 @@
-node_modules/
-.jest-build/
-*.log
-.env
-coverage/
-.DS_Store
-lib/
