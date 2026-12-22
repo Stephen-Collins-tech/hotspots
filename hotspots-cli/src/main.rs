@@ -9,6 +9,7 @@
 mod cmd;
 mod exit_codes;
 mod output;
+mod user_dirs;
 mod util;
 
 use clap::{Parser, Subcommand};
