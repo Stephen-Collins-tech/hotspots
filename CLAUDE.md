@@ -33,28 +33,14 @@
 - Batch related edits across files, then compile once with `cargo check`; fix all errors
   until the project compiles with zero errors. Do not report code you haven't compiled.
 - Run the full test suite, not just new tests, and fix failures before calling the task done.
-- **CFG builders must be iterative.** Never recurse over child nodes in a language's `cfg_builder.rs`; use an explicit heap work stack (see the Rust and Go builders). Applies to any new language.
 - Include test updates and documentation updates (concise, user-facing) in the same change as
   the feature.
 
-## Dogfood hotspots on this repo
+## Scope
 
-Before calling a change done, build and run `hotspots` against your own diff — this is the best
-available signal for whether a change made the codebase riskier, and it's the same check CI runs:
-
-- Build the release binary once per session: `cargo build --release -p hotspots-cli`.
-- Run `./target/release/hotspots diff --auto-analyze --scope-to-diff --explain --policy` from the
-  repo root. With no positional args it auto-detects the merge-base against `main`.
-  `--scope-to-diff` keeps it fast on small changes; `--explain` shows which metric (complexity,
-  nesting, fan-out, size) drove any score change.
-- A `Blocking` policy violation (exit 1) means a function crossed the excessive-risk-regression
-  threshold — look at the flagged function before concluding the change is done. Extracting a
-  smaller function, or adding a `// hotspots-ignore: <reason>` suppression comment immediately
-  above the function (above any attached doc comment, as a single line) if the complexity is
-  deliberate, are both legitimate ways to resolve it.
-- Exit code 2 means auto-analysis failed; exit code 3 means a required snapshot is missing
-  (shouldn't happen with `--auto-analyze`, which generates missing snapshots itself) — neither
-  means policy passed, they mean it never ran.
+Hotspots does one thing: rank files. Don't add subcommands, configuration or output formats without
+being asked. The score and file filters in `rank.rs` were evaluated together; don't tune either
+without a new comparison on real repositories.
 
 ## Public repo: no private references
 
@@ -72,4 +58,4 @@ text, tests, commit messages, PR text, issues, changelog — may reference priva
 - No analytics numbers, pipeline details, roadmap, or strategy.
 - Commit subjects feed the generated changelog: never put finding IDs or private repo names in a
   commit message or PR title.
-- Before opening a PR, run: `git grep -n -E "\bF[0-9]{2,3}\b|META-[0-9]+|\.\./hotspots-|/Users/"` and clear every hit you added (workspace crate paths like `../hotspots-core` are fine).
+- Before opening a PR, run: `git grep -n -E "\bF[0-9]{2,3}\b|META-[0-9]+|\.\./hotspots-|/Users/"` and clear every hit you added.

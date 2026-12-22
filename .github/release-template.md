@@ -1,4 +1,4 @@
-Multi-language complexity analysis tool for CI/CD pipelines.
+Shows which files in a git repository to look at first.
 
 ## Installation
 
@@ -12,12 +12,6 @@ Or install a specific version:
 
 ```bash
 HOTSPOTS_VERSION=__VERSION__ curl -fsSL https://raw.githubusercontent.com/Stephen-Collins-tech/hotspots/main/install.sh | sh
-```
-
-### GitHub Action
-
-```yaml
-- uses: Stephen-Collins-tech/hotspots@__VERSION__
 ```
 
 ### Manual download
@@ -34,11 +28,7 @@ HOTSPOTS_VERSION=__VERSION__ curl -fsSL https://raw.githubusercontent.com/Stephe
 cargo install --git https://github.com/Stephen-Collins-tech/hotspots --tag __VERSION__
 ```
 
-## Documentation
-
-- [Getting Started](https://github.com/Stephen-Collins-tech/hotspots#readme)
-- [GitHub Action Usage](https://github.com/Stephen-Collins-tech/hotspots/tree/main/action)
-- [Configuration Guide](https://hotspots.dev)
+[Documentation](https://github.com/Stephen-Collins-tech/hotspots#readme) · [Upgrading from v6](https://github.com/Stephen-Collins-tech/hotspots#upgrading-from-v6)
 
 ---
 

@@ -2,22 +2,9 @@
 
 ## Privacy & Data Policy
 
-**Hotspots never transmits your source code, analysis results, file paths or metrics.**
-
-When you run `hotspots`, it:
-- Reads source files from your local filesystem
-- Invokes `git log` and related git subprocesses locally
-- Writes results to your local filesystem (`.hotspots/` directory)
-
-The only network requests the CLI can make are:
-- **Update check:** a request to the GitHub releases API for the latest version, at most once
-  per 24 hours (cached in `~/.hotspots/update_check.json`). It sends nothing about you or
-  your code.
-- **Anonymous usage ping (opt-in, off by default):** only if you enable it. At most one small
-  request per day to `hotspots.dev` containing the CLI version, OS, architecture, install
-  channel, command name and a random install id. It is never sent in CI, and `DO_NOT_TRACK=1`
-  or `HOTSPOTS_TELEMETRY=0` disables it regardless of settings. Exact payload and controls:
-  [docs/TELEMETRY.md](docs/TELEMETRY.md).
+Hotspots runs `git` on your machine and prints the result. It writes no files, sends no telemetry and
+makes no network requests of its own. In a partial clone, git itself may fetch missing objects from your
+remote.
 
 ---
 

@@ -4,11 +4,13 @@ on:
   pull_request:
     paths:
       - 'docs/**'
+      - 'README.md'
       - '.github/workflows/docs-ci.yml'
   push:
     branches: [main]
     paths:
       - 'docs/**'
+      - 'README.md'
       - '.github/workflows/docs-ci.yml'
 
 jobs:

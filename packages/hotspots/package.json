@@ -1,11 +1,13 @@
 {
   "name": "@stephencollinstech/hotspots",
   "version": "0.0.0",
-  "description": "CLI that finds the riskiest code in your codebase by combining complexity with git change history (Local Risk Score) across TypeScript, JavaScript, Go, Python, Rust, and Java",
+  "description": "Shows which files in a git repository to look at first, ranked by change frequency, recency and size",
   "bin": {
     "hotspots": "./bin/hotspots.js"
   },
-  "files": ["bin/hotspots.js"],
+  "files": [
+    "bin/hotspots.js"
+  ],
   "scripts": {
     "postinstall": "node bin/hotspots.js --version > /dev/null 2>&1 || true"
   },
@@ -15,18 +17,11 @@
     "@stephencollinstech/hotspots-win32-x64": "0.0.0"
   },
   "keywords": [
+    "git",
     "hotspots",
-    "complexity",
-    "static-analysis",
-    "typescript",
-    "code-quality",
-    "lrs",
-    "cyclomatic-complexity",
-    "ai-generated-code",
     "code-review",
-    "llm",
-    "vibe-coding",
-    "technical-debt"
+    "churn",
+    "cli"
   ],
   "license": "MIT",
   "repository": {
