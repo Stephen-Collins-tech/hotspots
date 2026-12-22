@@ -79,8 +79,9 @@ risk cannot be lowered by a fix; it decays as the file goes quiet. Formats are `
 
 ### Ownership risk (`--files`/`--diff`/`--staged`/`--ownership`)
 
-Before you or an AI coding agent start editing a set of files, it helps to know whether
-ownership of those files is concentrated in one person. These flags report ownership facts
+Before you start editing a set of files — or before reviewing an agent's changes to them —
+it helps to know whether ownership of those files is concentrated in one person. These flags
+report ownership facts
 from git history alone, with no code analysis — this used to be the standalone `coordinate`
 command.
 

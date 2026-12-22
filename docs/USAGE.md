@@ -145,8 +145,8 @@ all. The flag largely tracks file size, so a long file will often be flagged for
 
 ## `hotspots analyze` — ownership risk
 
-Before starting work on a set of files — your own, or a set an AI coding agent is about
-to touch — check whether they're entangled with other in-flight work. This used to be the
+Before starting work on a set of files — your own, or before merging an agent's changes to
+them — check whether they're entangled with other in-flight work. This used to be the
 standalone `hotspots coordinate` command; it's a set of flags on `analyze` now:
 
 ```bash
