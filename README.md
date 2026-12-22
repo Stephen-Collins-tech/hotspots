@@ -15,8 +15,9 @@ SCORE  COMMITS/YR  LAST CHANGE    LINES  FILE
  2.63          22       today       610  src/api/billing.ts
 ```
 
-It ranks source files by how often they changed in the last year, how recently they changed and how
-big they are. There is nothing to configure, and nothing leaves your machine.
+Commit count finds the busy files, and line count finds the big ones. Hotspots combines both with how
+recently each file changed into one ranked list. There is nothing to configure, and nothing leaves your
+machine.
 
 ## Install
 
