@@ -17,7 +17,7 @@ HOTSPOTS_VERSION=__VERSION__ curl -fsSL https://raw.githubusercontent.com/Stephe
 ### GitHub Action
 
 ```yaml
-- uses: Stephen-Collins-tech/hotspots@__VERSION__
+- uses: Stephen-Collins-tech/hotspots/action@__VERSION__
 ```
 
 ### Manual download

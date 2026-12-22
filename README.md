@@ -36,8 +36,9 @@ Verify: `hotspots --version`
 
 **GitHub Action:**
 ```yaml
-- uses: Stephen-Collins-tech/hotspots/action@v1
+- uses: Stephen-Collins-tech/hotspots/action@v6.1.0
   with:
+    version: '6.1.0'
     github-token: ${{ secrets.GITHUB_TOKEN }}
 ```
 
