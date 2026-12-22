@@ -9,6 +9,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Bug Fixes
 - Document exit code 4 in --help-agent output (#388)
+- Rank files by total function LOC in exposure ranking (#430)
 
 
 ### Documentation
