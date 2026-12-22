@@ -11,6 +11,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - Document exit code 4 in --help-agent output (#388)
 
 
+### Documentation
+- Drop agent-judgment framing from ownership/examples docs (#429)
+
+
 ### Features
 - Store per-user state in platform dirs, add HOTSPOTS_HOME (#407)
 
