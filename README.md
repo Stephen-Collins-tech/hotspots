@@ -6,8 +6,8 @@
 
 [![CI](https://github.com/Stephen-Collins-tech/hotspots/actions/workflows/ci.yml/badge.svg)](https://github.com/Stephen-Collins-tech/hotspots/actions/workflows/ci.yml)
 [![Security](https://github.com/Stephen-Collins-tech/hotspots/actions/workflows/security.yml/badge.svg)](https://github.com/Stephen-Collins-tech/hotspots/actions/workflows/security.yml)
-[![npm downloads](https://img.shields.io/npm/dm/@stephencollinstech/hotspots.svg)](https://www.npmjs.com/package/@stephencollinstech/hotspots)
-[![PyPI downloads](https://img.shields.io/pypi/dm/hotspots-cli.svg)](https://pypi.org/project/hotspots-cli/)
+[![npm downloads](https://img.shields.io/npm/dm/@stephencollinstech/hotspots.svg?label=npm%20downloads)](https://www.npmjs.com/package/@stephencollinstech/hotspots)
+[![PyPI downloads](https://img.shields.io/pypi/dm/hotspots-cli.svg?label=PyPI%20downloads)](https://pypi.org/project/hotspots-cli/)
 [![crates.io](https://img.shields.io/crates/v/hotspots-cli.svg)](https://crates.io/crates/hotspots-cli)
 
 **Shows which files in a git repository to look at first.**
