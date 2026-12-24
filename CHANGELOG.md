@@ -7,8 +7,13 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Bug Fixes
+- Repair installer updates and npm reinstall hint (#437)
+
+
 ### Documentation
 - Label download badges by registry (#436)
+- Explain how to update (#438)
 
 ## [7.0.1] - 2026-12-24
 
