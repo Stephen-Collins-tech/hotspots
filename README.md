@@ -35,6 +35,25 @@ cargo install hotspots-cli
 Or download a binary from [GitHub Releases](https://github.com/Stephen-Collins-tech/hotspots/releases/latest).
 You also need `git`.
 
+### Updating
+
+Hotspots never checks for updates itself. Compare `hotspots --version` with the
+[latest release](https://github.com/Stephen-Collins-tech/hotspots/releases/latest), then update the way
+you installed it:
+
+```bash
+brew upgrade Stephen-Collins-tech/tap/hotspots
+npm install -g @stephencollinstech/hotspots@latest
+pip install --upgrade hotspots-cli
+cargo install hotspots-cli
+```
+
+If you used the install script, run it again:
+
+```bash
+curl -fsSL https://raw.githubusercontent.com/Stephen-Collins-tech/hotspots/main/install.sh | sh
+```
+
 ## Usage
 
 ```
