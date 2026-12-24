@@ -11,7 +11,7 @@ curl -fsSL https://raw.githubusercontent.com/Stephen-Collins-tech/hotspots/main/
 Or install a specific version:
 
 ```bash
-HOTSPOTS_VERSION=__VERSION__ curl -fsSL https://raw.githubusercontent.com/Stephen-Collins-tech/hotspots/main/install.sh | sh
+curl -fsSL https://raw.githubusercontent.com/Stephen-Collins-tech/hotspots/main/install.sh | HOTSPOTS_VERSION=__VERSION__ sh
 ```
 
 ### Manual download

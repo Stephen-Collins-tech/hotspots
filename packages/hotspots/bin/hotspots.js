@@ -35,7 +35,7 @@ function getBinaryPath() {
   } catch {
     console.error(
       `hotspots: could not find binary package ${pkgName}\n` +
-        `Try reinstalling: npm install hotspots`
+        `Try reinstalling: npm install -g @stephencollinstech/hotspots`
     );
     process.exit(1);
   }

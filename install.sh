@@ -49,7 +49,7 @@ latest_version() {
 
 INSTALLED_VERSION=""
 if command -v "$BIN_NAME" >/dev/null 2>&1; then
-  INSTALLED_VERSION="$("$BIN_NAME" --version 2>/dev/null | grep -o 'v[0-9][^ ]*' || true)"
+  INSTALLED_VERSION="$("$BIN_NAME" --version 2>/dev/null | sed -n 's/^hotspots v\{0,1\}\([0-9][^ ]*\).*/v\1/p' || true)"
 fi
 
 # ── Resolve download URL ──────────────────────────────────────────────────────
@@ -73,12 +73,16 @@ if [ -n "$INSTALLED_VERSION" ]; then
     exit 0
   fi
   echo "Update available: $INSTALLED_VERSION → $TARGET_VERSION"
-  printf "Install update? [y/N] "
-  read -r answer
-  case "$answer" in
-    [yY]*) ;;
-    *) echo "Aborted."; exit 0 ;;
-  esac
+  # Under `curl | sh`, stdin is this script, so ask on the terminal instead.
+  # With no terminal (e.g. CI), update without asking.
+  if (: < /dev/tty) 2>/dev/null; then
+    printf "Install update? [y/N] "
+    read -r answer < /dev/tty || answer=""
+    case "$answer" in
+      [yY]*) ;;
+      *) echo "Aborted."; exit 0 ;;
+    esac
+  fi
 else
   echo "Installing hotspots $TARGET_VERSION..."
 fi
