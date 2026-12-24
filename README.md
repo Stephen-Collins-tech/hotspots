@@ -1,10 +1,14 @@
 <p align="center">
-  <img src="assets/logo.svg" alt="Hotspots" width="96" height="96" />
+  <img src="https://raw.githubusercontent.com/Stephen-Collins-tech/hotspots/main/assets/logo.svg" alt="Hotspots" width="96" height="96" />
 </p>
 
 # Hotspots
 
 [![CI](https://github.com/Stephen-Collins-tech/hotspots/actions/workflows/ci.yml/badge.svg)](https://github.com/Stephen-Collins-tech/hotspots/actions/workflows/ci.yml)
+[![Security](https://github.com/Stephen-Collins-tech/hotspots/actions/workflows/security.yml/badge.svg)](https://github.com/Stephen-Collins-tech/hotspots/actions/workflows/security.yml)
+[![npm downloads](https://img.shields.io/npm/dm/@stephencollinstech/hotspots.svg)](https://www.npmjs.com/package/@stephencollinstech/hotspots)
+[![PyPI downloads](https://img.shields.io/pypi/dm/hotspots-cli.svg)](https://pypi.org/project/hotspots-cli/)
+[![crates.io](https://img.shields.io/crates/v/hotspots-cli.svg)](https://crates.io/crates/hotspots-cli)
 
 **Shows which files in a git repository to look at first.**
 
@@ -88,4 +92,4 @@ GitHub Action and the MCP server.
 
 ## License
 
-[MIT](LICENSE-MIT)
+[MIT](https://github.com/Stephen-Collins-tech/hotspots/blob/main/LICENSE-MIT)
