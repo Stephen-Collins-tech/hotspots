@@ -7,6 +7,10 @@ on:
 permissions:
   contents: write
 
+# One run at a time; a newer push replaces any run still waiting.
+concurrency:
+  group: update-changelog
+
 jobs:
   update-changelog:
     name: Regenerate CHANGELOG.md
@@ -17,6 +21,8 @@ jobs:
       - name: Checkout
         uses: actions/checkout@v6
         with:
+          # The latest main, which may be newer than the push that started this run
+          ref: main
           fetch-depth: 0
           token: ${{ secrets.RELEASE_PAT }}
 
@@ -33,5 +39,12 @@ jobs:
           if ! git diff --quiet CHANGELOG.md; then
             git add CHANGELOG.md
             git commit -m "chore: update CHANGELOG.md"
-            git push
+            if ! git push; then
+              # If main moved while this ran, that push has its own run.
+              git fetch origin main
+              if [ "$(git rev-parse HEAD^)" = "$(git rev-parse origin/main)" ]; then
+                exit 1
+              fi
+              echo "main moved on; leaving the changelog to the newer run"
+            fi
           fi
